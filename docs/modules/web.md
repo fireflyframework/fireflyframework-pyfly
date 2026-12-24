@@ -531,9 +531,11 @@ to the declared type `T`:
 | `date`, `datetime` | ISO 8601, such as `2027-01-06` or `2027-01-06T10:30:00Z`; a bare number is refused |
 | An `Enum`, a `Literal` | One of its values |
 | `list[T]`, `set[T]`, `tuple[T, ...]` | The parameter once per item: `?id=1&id=2` |
-| A class of your own | Whatever its constructor accepts |
+| A class of your own: a dataclass, a `NamedTuple`, any other | Whatever its constructor accepts, called with the text alone. One that raises `ValueError` or `TypeError` answers 400, and an error of yours answers as itself |
 
 `T | None` converts like `T`. A scalar that is repeated keeps its last value in the query string.
+
+The OpenAPI document describes a class of your own as a string, also inside a list.
 
 Constraints are checked, item by item in a list, and are the ones the OpenAPI document shows:
 

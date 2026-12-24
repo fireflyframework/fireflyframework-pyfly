@@ -14,18 +14,20 @@
 """How the text of a path variable, a query parameter, a header or a cookie becomes the type a handler declares.
 
 The declared type is read by Pydantic in its lax mode, so ``false`` is ``False``, ``2027-01-06`` is a date and the
-constraints the OpenAPI document shows are checked. A type Pydantic does not know (a class of the application's own) is
-built by calling it with the text.
+constraints the OpenAPI document shows are checked. A class of the application's own is built by calling it with the
+text, which is also how the OpenAPI document describes it (:func:`text_type`).
 """
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 import types
 from collections.abc import Callable, Sequence
 from datetime import date, datetime
-from typing import Annotated, Any, Union, get_args, get_origin
+from typing import Annotated, Any, NewType, TypeAliasType, Union, get_args, get_origin
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import PlainValidator, TypeAdapter, ValidationError
 from pydantic.errors import PydanticSchemaGenerationError
 
 from pyfly.kernel.exceptions import InvalidRequestException, ValidationException
@@ -119,10 +121,43 @@ class TextValue:
     def _reader(self) -> Callable[[Any], Any]:
         if self._read is None:
             try:
-                self._read = TypeAdapter(self._declared).validate_python
+                self._read = TypeAdapter(text_type(self._declared)).validate_python
             except PydanticSchemaGenerationError:
                 self._read = self._bare
         return self._read
+
+
+def text_type(declared: Any) -> Any:
+    """*declared* for Pydantic, as the type of something that arrives as text: a class of the application's own, alone
+    or inside a list or a union, is what its constructor makes of a string. Pydantic would want an object for a
+    dataclass or a named tuple, and refuses any other class."""
+    if isinstance(declared, NewType):
+        return text_type(declared.__supertype__)
+    if isinstance(declared, TypeAliasType):
+        return text_type(declared.__value__)
+    origin, args = get_origin(declared), get_args(declared)
+    if origin is Annotated:
+        return functools.reduce(lambda inner, note: Annotated[inner, note], args[1:], text_type(args[0]))
+    if origin is Union or isinstance(declared, types.UnionType):
+        return Union[tuple(text_type(option) for option in args)]  # noqa: UP007 — built at run time
+    if origin in _COLLECTIONS:
+        return origin[tuple(item if item is Ellipsis else text_type(item) for item in args)]
+    if isinstance(declared, type) and origin is None and _built_from_text(declared):
+        # Not the class itself: Pydantic passes its own information to a callable with a second parameter.
+        return Annotated[declared, PlainValidator(lambda text: declared(text), json_schema_input_type=str)]
+    return declared
+
+
+def _built_from_text(cls: type) -> bool:
+    if hasattr(cls, "__get_pydantic_core_schema__"):
+        return False  # it says itself how it is read
+    if dataclasses.is_dataclass(cls) or (issubclass(cls, tuple) and hasattr(cls, "_fields")):
+        return True
+    try:
+        TypeAdapter(cls)
+    except PydanticSchemaGenerationError:
+        return True
+    return False
 
 
 def _without_none(declared: Any) -> Any:
