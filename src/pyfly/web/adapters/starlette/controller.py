@@ -26,6 +26,7 @@ from starlette.routing import Route
 
 from pyfly.web.adapters.starlette.resolver import ParameterResolver
 from pyfly.web.adapters.starlette.view_response import dispatch_response
+from pyfly.web.idempotency import copy_idempotency_markers
 from pyfly.web.openapi_metadata import RouteMetadata as RouteMetadata
 from pyfly.web.params import Body, Cookie, Header, PathVar, QueryParam, declared_type, inspect_binding
 
@@ -417,4 +418,5 @@ class ControllerRegistrar:
         lazy_endpoint.__pyfly_rest_controller__ = (  # type: ignore[attr-defined]
             getattr(controller_cls, "__pyfly_stereotype__", "") == "rest_controller"
         )
+        copy_idempotency_markers(getattr(controller_cls, method_name, None), lazy_endpoint)
         return lazy_endpoint

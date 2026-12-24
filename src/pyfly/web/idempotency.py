@@ -48,3 +48,10 @@ def disable_idempotency(func: F) -> F:
     """
     setattr(func, DISABLE_IDEMPOTENCY_ATTR, True)
     return func
+
+
+def copy_idempotency_markers(method: Any, endpoint: Any) -> None:
+    """Give *endpoint*, which a web adapter builds around a controller's *method*, the method's markers: the filter
+    reads them from the endpoint the router matched."""
+    if getattr(method, DISABLE_IDEMPOTENCY_ATTR, False):
+        setattr(endpoint, DISABLE_IDEMPOTENCY_ATTR, True)

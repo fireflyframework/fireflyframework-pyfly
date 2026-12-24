@@ -30,6 +30,7 @@ from pyfly.web.adapters.starlette.controller import (
 )
 from pyfly.web.adapters.starlette.resolver import ParameterResolver
 from pyfly.web.adapters.starlette.view_response import dispatch_response
+from pyfly.web.idempotency import copy_idempotency_markers
 
 
 async def _maybe_await(result: Any) -> Any:
@@ -212,4 +213,5 @@ class FastAPIControllerRegistrar:
         lazy_endpoint.__pyfly_rest_controller__ = (  # type: ignore[attr-defined]
             getattr(controller_cls, "__pyfly_stereotype__", "") == "rest_controller"
         )
+        copy_idempotency_markers(getattr(controller_cls, method_name, None), lazy_endpoint)
         return lazy_endpoint
