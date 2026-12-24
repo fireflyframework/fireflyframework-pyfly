@@ -21,21 +21,32 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
-from pyfly.container import rest_controller
+from pyfly.container import component, rest_controller
+from pyfly.container.ordering import HIGHEST_PRECEDENCE, order
 from pyfly.context import ApplicationContext
 from pyfly.core import Config
 from pyfly.observability import get_tenant_id
-from pyfly.web import get_mapping, request_mapping
+from pyfly.security.context import SecurityContext
+from pyfly.web import get_mapping, post_mapping, request_mapping
 from pyfly.web.adapters.fastapi.app import create_app as create_fastapi_app
 from pyfly.web.adapters.starlette import create_app as create_starlette_app
+from pyfly.web.filters import OncePerRequestFilter
 
 
 @rest_controller
 @request_mapping("/tenant")
 class Tenant:
+    def __init__(self) -> None:
+        self.runs = 0
+
     @get_mapping("/")
     async def current(self) -> dict[str, str | None]:
         return {"tenant": get_tenant_id()}
+
+    @post_mapping("/", status_code=201)
+    async def create(self) -> dict[str, int]:
+        self.runs += 1
+        return {"run": self.runs}
 
 
 @pytest.mark.parametrize("create_app", [create_starlette_app, create_fastapi_app])
@@ -52,3 +63,36 @@ async def test_the_tenant_header_is_taken_unless_the_application_refuses_it(
         await context.stop()
     assert answer.json() == {"tenant": tenant}
     assert answer.headers.get("x-tenant-id") == tenant
+
+
+@component
+@order(HIGHEST_PRECEDENCE + 220)
+class SignedIn(OncePerRequestFilter):
+    async def do_filter(self, request: Any, call_next: Any) -> Any:
+        request.state.security_context = SecurityContext(user_id="ana")
+        return await call_next(request)
+
+
+@pytest.mark.parametrize(("accept", "runs"), [("true", 2), ("false", 1)])
+async def test_a_refused_tenant_does_not_make_an_idempotent_request_another_one(accept: str, runs: int) -> None:
+    context = ApplicationContext(
+        Config(
+            {
+                "pyfly": {
+                    "web": {"idempotency": {"enabled": "true"}, "correlation": {"accept-tenant-header": accept}},
+                    "cache": {"enabled": "true", "provider": "memory"},
+                }
+            }
+        )
+    )
+    context.register_bean(Tenant)
+    context.register_bean(SignedIn)
+    await context.start()
+    try:
+        client = TestClient(create_starlette_app(context=context))
+        for tenant in ("north", "south"):
+            answer = client.post("/tenant/", headers={"Idempotency-Key": "k1", "X-Tenant-Id": tenant})
+            assert answer.status_code == 201
+        assert context.get_bean(Tenant).runs == runs
+    finally:
+        await context.stop()

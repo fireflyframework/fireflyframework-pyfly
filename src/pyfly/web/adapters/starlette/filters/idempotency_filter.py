@@ -131,7 +131,10 @@ def _caller(request: Any) -> list[str] | None:
 
 
 def _tenant(request: Any) -> str:
-    return get_tenant_id() or str(request.headers.get("x-tenant-id", ""))
+    """The tenant of the request's context, which the correlation filter takes from the header or leaves out, as the
+    application says. The header itself counts only in a chain without that filter."""
+    current = get_tenant_id() or getattr(request.state, "tenant_id", None)
+    return str(request.headers.get("x-tenant-id", "") if current is None else current)
 
 
 def _build_cache_key(request: Any, idempotency_key: str, caller: list[str]) -> str:
