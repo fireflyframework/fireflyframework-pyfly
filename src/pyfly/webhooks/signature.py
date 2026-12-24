@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import time
 from typing import Protocol, runtime_checkable
+from urllib.parse import parse_qs, urlsplit
 
 
 @runtime_checkable
@@ -109,17 +110,31 @@ class TwilioSignatureValidator:
     def __init__(self, auth_token: str) -> None:
         self._token = auth_token.encode("utf-8")
 
-    def is_valid(self, *, url: str, params: dict[str, str], signature: str | None) -> bool:
-        """Return True if *signature* matches the Twilio HMAC for *url* + *params*.
+    def is_valid(self, *, url: str, params: dict[str, str], signature: str | None, body: bytes | None = None) -> bool:
+        """Return True if *signature* matches the Twilio HMAC for *url* + *params*, and *body* what the URL signs.
+
+        Twilio does not sign a JSON body itself: the signed URL carries its SHA-256 in the ``bodySHA256`` query
+        parameter. Pass the raw *body* of such a request, with empty *params*. A URL with ``bodySHA256`` checked
+        without the body, or a body given with a URL that carries no digest of it, is not valid: the signature
+        would say nothing about what the body holds.
 
         :param url: The full URL of the Twilio webhook endpoint (including scheme and host).
         :param params: The decoded form POST parameters from the request body.
         :param signature: The value of the ``X-Twilio-Signature`` header.
         """
-        if not signature:
+        if not signature or not self._body_matches(url, body):
             return False
         # Build the signed string: URL + sorted key/value pairs concatenated.
         signed = url + "".join(f"{k}{v}" for k, v in sorted(params.items()))
         mac = hmac.new(self._token, signed.encode("utf-8"), hashlib.sha1).digest()
         expected = base64.b64encode(mac).decode("ascii")
         return hmac.compare_digest(expected, signature)
+
+    @staticmethod
+    def _body_matches(url: str, body: bytes | None) -> bool:
+        digests = parse_qs(urlsplit(url).query, keep_blank_values=True).get("bodySHA256", [])
+        if not digests and body is None:
+            return True  # a form request: its parameters are signed
+        if len(digests) != 1 or body is None:
+            return False
+        return hmac.compare_digest(hashlib.sha256(body).hexdigest().encode(), digests[0].lower().encode())

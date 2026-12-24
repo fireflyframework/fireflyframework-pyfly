@@ -161,6 +161,21 @@ ok = validator.is_valid(
 )
 ```
 
+Twilio does not sign a JSON body itself. It signs a URL whose `bodySHA256` query parameter is the digest of the
+body, so pass the raw body, which is compared with that digest, and empty `params`:
+
+```python
+ok = validator.is_valid(
+    url=str(request.url),            # the public URL, with its query string
+    params={},
+    signature=request.headers["X-Twilio-Signature"],
+    body=await request.body(),
+)
+```
+
+A URL that carries `bodySHA256` is not valid without the body, and a body is not valid with a URL that carries no
+digest of it.
+
 ## Secure ingress and migration
 
 Sources without an explicitly registered signature validator now fail closed.
@@ -182,3 +197,7 @@ ASCII timestamp plus `b"."` plus the unchanged body; no decode/re-encode occurs.
 The in-memory/Redis duplicate check and listener dispatch do not constitute a
 transaction with application data. Durable atomic receipt/workflow creation and
 business deduplication belong in the application.
+
+### Upgrading to 26.12.01
+
+- `TwilioSignatureValidator.is_valid()` refuses a URL with `bodySHA256` unless it gets the `body` too.
