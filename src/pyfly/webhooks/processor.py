@@ -19,7 +19,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Mapping
 
 from pyfly.webhooks.event_listener import (
     AbstractWebhookEventListener,
@@ -32,6 +32,9 @@ from pyfly.webhooks.signature import SignatureValidator
 
 _logger = logging.getLogger(__name__)
 
+EventIdReader = Callable[[WebhookEvent], object]
+"""Reads the event's identifier from its content (``None``: it has none)."""
+
 
 class WebhookListenerError(RuntimeError):
     """A listener could not handle an event: answer the provider with an error, so that it sends the event again."""
@@ -42,7 +45,11 @@ class WebhookInProgressError(RuntimeError):
 
 
 class WebhookProcessor:
-    """Validates, dedupes and dispatches inbound webhook events (see the module documentation)."""
+    """Validates, dedupes and dispatches inbound webhook events (see the module documentation).
+
+    The duplicate check uses the idempotency header by default. No signature covers a header, so whoever can repeat
+    a signed request can change it: *event_ids* names, per source, the function that reads the identifier from the
+    signed content instead (``{"shop": lambda event: event.body.get("id")}``), and the header is then ignored."""
 
     def __init__(
         self,
@@ -51,6 +58,7 @@ class WebhookProcessor:
         signature_validators: dict[str, SignatureValidator] | None = None,
         event_store: WebhookEventStore | None = None,
         max_body_bytes: int = 1024 * 1024,
+        event_ids: Mapping[str, EventIdReader] | None = None,
     ) -> None:
         if max_body_bytes < 1:
             raise ValueError("max_body_bytes must be positive")
@@ -60,6 +68,7 @@ class WebhookProcessor:
             self._listeners.setdefault(listener.source, []).append(listener)
         self._validators = signature_validators or {}
         self._store = event_store or InMemoryWebhookEventStore()
+        self._event_ids: dict[str, EventIdReader] = dict(event_ids or {})
         self._in_flight: dict[str, tuple[asyncio.Lock, int]] = {}
 
     def register(self, listener: AbstractWebhookEventListener) -> None:
@@ -67,6 +76,10 @@ class WebhookProcessor:
 
     def register_validator(self, source: str, validator: SignatureValidator) -> None:
         self._validators[source] = validator
+
+    def register_event_id(self, source: str, reader: EventIdReader) -> None:
+        """Read the identifier of *source*'s events from their signed content, not from the idempotency header."""
+        self._event_ids[source] = reader
 
     async def process(
         self,
@@ -115,11 +128,16 @@ class WebhookProcessor:
             raw_body=raw_body,
             idempotency_key=normalized.get(idempotency_header.lower()),
         )
+        reader = self._event_ids.get(source)
+        if reader is not None:
+            identifier = reader(event)
+            event.idempotency_key = None if identifier is None else str(identifier)
 
         if not event.idempotency_key:
             await self._dispatch(event, None)
             return event
-        key = event.idempotency_key
+        # Two sources number their events on their own, so the key says whose event it is.
+        key = f"{source}:{event.idempotency_key}"
         async with self._alone_in_process(key):
             if await self._store.already_processed(key):
                 _logger.info("duplicate webhook ignored: %s", key)

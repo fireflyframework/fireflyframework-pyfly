@@ -160,6 +160,28 @@ async def test_a_duplicate_that_arrives_while_the_first_is_handled_does_not_run_
     assert listener.handled == ["e1"]
 
 
+async def test_the_same_key_from_two_sources_is_two_events() -> None:
+    shop, bank = Recorder(), Recorder()
+    bank.source = "bank"
+    processor = _processor(shop, bank)
+    await _send(processor, source="shop", key="1")
+    await _send(processor, source="bank", key="1")
+    assert (shop.handled, bank.handled) == (["e1"], ["e1"])
+
+
+async def test_a_key_read_from_the_signed_body_ignores_the_unsigned_header() -> None:
+    listener = Recorder()
+    processor = WebhookProcessor(
+        listeners=[listener],
+        signature_validators={"shop": NoOpSignatureValidator()},
+        event_ids={"shop": lambda event: event.body.get("id")},
+    )
+    await _send(processor, key="first")
+    await _send(processor, key="second")
+    await _send(processor, key=None)
+    assert listener.handled == ["e1"]
+
+
 class SharedStore:
     """A store two processors share, as two processes share Redis."""
 

@@ -33,7 +33,7 @@ await processor.process(
 )
 ```
 
-An event is remembered once it was handled, so a duplicate (the same `X-Idempotency-Key`)
+An event is remembered once it was handled, so a duplicate (the same source and the same `X-Idempotency-Key`)
 is ignored, and an event that failed is handled when the provider sends it again.
 
 ### When a listener fails
@@ -67,6 +67,21 @@ class StripeListener(AbstractWebhookEventListener):
 
 Delivery is at least once. A process that dies after the listener's work and before the event is remembered has it
 handled again, so make a listener's effects repeatable.
+
+### Which identifier tells two deliveries apart
+
+`X-Idempotency-Key` is a header, and the signature covers the body alone. Whoever can repeat a signed request can
+send it with another header, and a provider that sends no such header is not deduplicated at all. Read the
+identifier from the signed content when it holds one; the header is then ignored for that source:
+
+```python
+processor = WebhookProcessor(
+    listeners=[StripeListener()],
+    signature_validators={"stripe": StripeSignatureValidator(secret="whsec_...")},
+    event_ids={"stripe": lambda event: event.body.get("id")},
+)
+# or, on the auto-configured bean: processor.register_event_id("stripe", lambda event: event.body.get("id"))
+```
 
 ## Idempotency providers (SP-6)
 
@@ -237,4 +252,7 @@ business deduplication belong in the application.
   ignored and the event was lost. It now raises `WebhookListenerError` unless the listener overrides `on_error()`.
   Answer it with a server error, as in [When a listener fails](#when-a-listener-fails).
 - `process()` raises `WebhookInProgressError` when another process is handling the event (Redis store).
+- The keys a `WebhookEventStore` receives start with the source (`stripe:evt_123`), since two sources may use the same
+  identifier. Keys remembered before the upgrade are not recognized: an event the provider sends again across the
+  upgrade may be handled once more.
 - `TwilioSignatureValidator.is_valid()` refuses a URL with `bodySHA256` unless it gets the `body` too.
