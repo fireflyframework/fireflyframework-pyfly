@@ -489,12 +489,12 @@ from pyfly.container.ordering import order, HIGHEST_PRECEDENCE
 # CorrelationFilter:             HIGHEST_PRECEDENCE + 50    (W3C/correlation headers)
 # TransactionIdFilter:           HIGHEST_PRECEDENCE + 100
 # RequestLoggingFilter:          HIGHEST_PRECEDENCE + 200
+# CsrfFilter:                    HIGHEST_PRECEDENCE + 210   (on by default)
 # SecurityFilter:                HIGHEST_PRECEDENCE + 220   (opt-in, JWT authentication)
 # OAuth2SessionSecurityFilter:   HIGHEST_PRECEDENCE + 225   (opt-in)
-# IdempotencyWebFilter:          HIGHEST_PRECEDENCE + 360   (opt-in)
 # SecurityHeadersFilter:         HIGHEST_PRECEDENCE + 300
 # HttpSecurityFilter:            HIGHEST_PRECEDENCE + 350   (opt-in)
-# CsrfFilter:                    -50                        (opt-in)
+# IdempotencyWebFilter:          HIGHEST_PRECEDENCE + 360   (opt-in)
 
 # User filters default to order 0 (run after built-ins)
 
@@ -718,12 +718,12 @@ RequestContextFilter          (HIGHEST_PRECEDENCE)
 CorrelationFilter             (HIGHEST_PRECEDENCE + 50)
 TransactionIdFilter           (HIGHEST_PRECEDENCE + 100)
 RequestLoggingFilter          (HIGHEST_PRECEDENCE + 200)
+CsrfFilter                    (HIGHEST_PRECEDENCE + 210)
 SecurityFilter                (HIGHEST_PRECEDENCE + 220)   [if registered]
 OAuth2SessionSecurityFilter   (HIGHEST_PRECEDENCE + 225)   [if registered]
 SecurityHeadersFilter         (HIGHEST_PRECEDENCE + 300)
 HttpSecurityFilter            (HIGHEST_PRECEDENCE + 350)   [if registered]
 IdempotencyWebFilter          (HIGHEST_PRECEDENCE + 360)   [if pyfly.web.idempotency.enabled=true]
-CsrfFilter                    (-50)                        [if registered]
 TenantFilter                  (10)
 RequestTimingFilter           (50)
 ```
