@@ -700,20 +700,22 @@ pyfly:
 Several modules choose an adapter by name: `pyfly.eda.provider`, `pyfly.messaging.provider`, `pyfly.cache.provider`,
 `pyfly.session.store`, `pyfly.idp.provider`, `pyfly.ecm.storage.provider`, `pyfly.ecm.esignature.provider`,
 `pyfly.notifications.<channel>.provider`, `pyfly.transactional.persistence.provider`,
-`pyfly.webhooks.idempotency.provider` and `pyfly.scheduling.lock.provider`. A name a module does not know stops the
-start with a `ValueError` that gives the key and the names it knows. A bean of your own for the port (`SmsProvider`,
+`pyfly.webhooks.idempotency.provider`, `pyfly.security.oauth2.token-store.provider` and
+`pyfly.scheduling.lock.provider`. A name a module does not know stops the start with a `ValueError` that gives the
+key and the names it knows. A bean of your own for the port (`SmsProvider`,
 `ESignatureAdapter`, `IdpAdapter`, `DistributedLock`…) replaces the module's adapter, and then the name is yours to
 choose.
 
 A key that is not set gives the module's default. Some defaults are stand-ins for development that keep data in
-memory or only pretend to send. The e-signature, SMS and push ones log a warning at the start when nobody chose
-them; name the stand-in (`noop`, `dummy`) to say that it is what you want.
+memory or only pretend to send. The SMS and push ones log a warning at the start when nobody chose them; name the
+stand-in (`dummy`) to say that it is what you want. E-signatures have no default: an application that signs names its
+provider, or `noop` for the stand-in.
 
 **Upgrading to 26.12.01.** An unknown name in `pyfly.eda.provider`, `pyfly.messaging.provider`, `pyfly.idp.provider`,
 `pyfly.ecm.*.provider`, `pyfly.notifications.sms.provider`, `pyfly.notifications.push.provider`,
-`pyfly.transactional.persistence.provider`, `pyfly.webhooks.idempotency.provider` or
-`pyfly.scheduling.lock.provider` used to give the in-memory adapter or the stand-in without a word, so an envelope
-could be marked as signed with nobody asked to sign it. An application with such a name no longer starts: correct it,
+`pyfly.transactional.persistence.provider`, `pyfly.webhooks.idempotency.provider`,
+`pyfly.security.oauth2.token-store.provider` or `pyfly.scheduling.lock.provider` used to give the in-memory adapter or
+the stand-in without a word, so an envelope could be marked as signed with nobody asked to sign it. An application with such a name no longer starts: correct it,
 or register your adapter as a bean of the port.
 
 ## Remote Config Import (Config Server)

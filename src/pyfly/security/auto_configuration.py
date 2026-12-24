@@ -77,7 +77,7 @@ import logging
 from collections.abc import Sequence
 from typing import Any
 
-from pyfly.config.auto import AutoConfiguration
+from pyfly.config.auto import AutoConfiguration, unknown_provider
 from pyfly.container.bean import bean
 from pyfly.container.container import Container
 from pyfly.container.exceptions import NoSuchBeanError, NoUniqueBeanError
@@ -513,12 +513,15 @@ class OAuth2AuthorizationServerAutoConfiguration:
                 registry, config, "pyfly.security.oauth2.token-store", name="oauth2-token-store"
             )
             return PostgresTokenStore(datasource, create_table=creates_tables(registry.properties.ddl_auto))
-        if provider not in ("memory", "in-memory"):
+        key = "pyfly.security.oauth2.token-store.provider"
+        if provider == "redis":
             _logger.warning(
-                "pyfly.security.oauth2.token-store.provider=%s is not available (unknown, or its package is not "
-                "installed): tokens are kept in this process's memory",
-                provider,
+                "%s=redis but redis.asyncio is not installed: tokens are kept in this process's memory, and a token "
+                "revoked here stays valid in the other instances",
+                key,
             )
+        elif provider not in ("memory", "in-memory"):
+            raise unknown_provider(key, provider, "memory", "redis", "postgres")
         return InMemoryTokenStore()
 
 

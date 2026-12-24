@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from pyfly.config.auto import AutoConfiguration
 from pyfly.container.container import Container
 from pyfly.context import ApplicationContext
 from pyfly.core import Config
@@ -61,7 +62,12 @@ def _config(key: str, value: str | None, **also: str) -> Config:
     return Config(tree)
 
 
+TOKEN_STORE = "pyfly.security.oauth2.token-store.provider"
+
 SELECTIONS = {
+    TOKEN_STORE: (
+        lambda config: OAuth2AuthorizationServerAutoConfiguration()._build_token_store(config, Container(), 60)
+    ),
     "pyfly.ecm.storage.provider": lambda config: EcmAutoConfiguration().document_storage(config),
     "pyfly.ecm.esignature.provider": lambda config: EcmAutoConfiguration().esignature_adapter(config),
     "pyfly.notifications.sms.provider": lambda config: NotificationsAutoConfiguration().sms_provider(config),
@@ -100,33 +106,33 @@ def test_an_unknown_provider_is_refused_with_its_key_and_the_known_ones(key: str
         ("pyfly.webhooks.idempotency.provider", "in-memory"),
         ("pyfly.webhooks.idempotency.provider", "memory"),
         ("pyfly.scheduling.lock.provider", "none"),
+        (TOKEN_STORE, "memory"),
     ],
 )
 def test_the_stand_in_that_was_asked_for_is_given(key: str, name: str) -> None:
     assert SELECTIONS[key](_config(key, name)) is not None
 
 
-@pytest.mark.parametrize(
-    "key",
-    ["pyfly.ecm.esignature.provider", "pyfly.notifications.sms.provider", "pyfly.notifications.push.provider"],
-)
+@pytest.mark.parametrize("key", ["pyfly.notifications.sms.provider", "pyfly.notifications.push.provider"])
 def test_a_stand_in_nobody_chose_says_so(key: str, caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING):
         SELECTIONS[key](_config(key, None))
     assert key in caplog.text
     caplog.clear()
     with caplog.at_level(logging.WARNING):
-        SELECTIONS[key](_config(key, "noop" if "esignature" in key else "dummy"))
+        SELECTIONS[key](_config(key, "dummy"))
     assert caplog.text == ""
 
 
-def test_the_token_store_says_when_it_falls_back_to_memory(caplog: pytest.LogCaptureFixture) -> None:
-    """The fallback is documented; that it happened was not told."""
-    key = "pyfly.security.oauth2.token-store.provider"
-    build = OAuth2AuthorizationServerAutoConfiguration()._build_token_store
+def test_the_token_store_says_when_it_falls_back_to_memory(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guide documents the fallback without the redis package; that it happened was not told."""
+    monkeypatch.setattr(AutoConfiguration, "is_available", staticmethod(lambda module: False))
     with caplog.at_level(logging.WARNING):
-        assert type(build(_config(key, "mistyped"), Container(), 60)).__name__ == "InMemoryTokenStore"
-    assert key in caplog.text and "mistyped" in caplog.text
+        store = SELECTIONS[TOKEN_STORE](_config(TOKEN_STORE, "redis"))
+    assert type(store).__name__ == "InMemoryTokenStore"
+    assert TOKEN_STORE in caplog.text
 
 
 @pytest.mark.parametrize(
