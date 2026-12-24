@@ -49,7 +49,8 @@ async def context(tmp_path: Path) -> AsyncIterator[ApplicationContext]:
                     "eda": {
                         "provider": "database",
                         "destinations": "orders",
-                        "outbox": {"unmatched-events": "dead-letter", "poll-interval": "50ms"},
+                        # From the earliest: an event counts even before the relay registered its group.
+                        "outbox": {"unmatched-events": "dead-letter", "poll-interval": "50ms", "start": "earliest"},
                     },
                     "data": {"relational": {"enabled": "true", "url": url, "ddl-auto": "create"}},
                 }
@@ -98,7 +99,6 @@ async def test_the_configuration_keeps_the_events_nobody_handles(
     bus = context.get_bean(EventPublisher)  # type: ignore[type-abstract]
     assert isinstance(bus, DatabaseEventBus)
     with caplog.at_level(logging.WARNING):
-        await asyncio.sleep(0.2)  # the relay registers the group
         await bus.publish("orders", "order_placed", {"n": 1})
         async with asyncio.timeout(10):
             while not (dead := await bus.outbox.dead_letters()):

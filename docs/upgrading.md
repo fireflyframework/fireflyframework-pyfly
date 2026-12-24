@@ -29,9 +29,9 @@ Start the application once with its production configuration before you deploy, 
 4. **`Idempotency-Key`.** A key belongs to an authenticated caller. For anybody else it is ignored, unless the handler
    has `@allow_anonymous_idempotency`. A second request while the first one runs gets 409, and a key reused for another
    request gets 422. See [IdempotencyWebFilter](modules/web-filters.md#idempotencywebfilter).
-5. **Notifications.** People who opted out are no longer written to, templates are rendered by the engine you
-   configured, and the sends are counted: the auto-configured services never received those three. An SMS or a push
-   that may have gone out is `UNKNOWN`, and no longer `FAILED`. Send only `FAILED` ones again.
+5. **Notifications.** People who opted out are no longer written to, the templates you registered are rendered by the
+   engine you configured, and the sends are counted: the auto-configured services never received those three. An SMS or
+   a push that may have gone out is `UNKNOWN`, and no longer `FAILED`. Send only `FAILED` ones again.
    See [Notifications](modules/notifications.md#preferences-opt-out).
 6. **Errors of commands and queries.** They are answered with the status and the code of the error the handler raised,
    and no longer all with 400. See [CQRS](modules/cqrs.md).
@@ -42,6 +42,10 @@ Start the application once with its production configuration before you deploy, 
 
 ### Smaller ones
 
+- An event listener written with one pattern and no list takes effect. `@event_listener("order.*")` registered nothing,
+  and now runs: if you also subscribed that handler by hand, remove one of the two, or it handles each event twice.
+  `event_types="order.*"` was read letter by letter, and its `*` matched every event: it now receives only `order.*`
+  ([Events](modules/events.md#event_listener)).
 - Liveness no longer depends on the database, the broker or the cache: when one is away the process leaves the load
   balancer and is not restarted ([Actuator](modules/actuator.md)).
 - A controller its profile or its conditions leave out answers 404.
