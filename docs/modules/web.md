@@ -682,6 +682,22 @@ This exception is then handled by the global exception handler, producing a stru
 
 The `context.errors` array contains the full list of Pydantic validation errors, each with `type`, `loc` (field location), `msg` (human-readable message), `input` (the invalid value), and `ctx` (constraint context).
 
+`input` is what the caller sent. When a field is missing it is the whole object around it, passwords included, and a
+proxy or a client may keep the response. Leave it out of every validation error with:
+
+```yaml
+pyfly:
+  web:
+    validation:
+      include-input: false   # default: true
+```
+
+A `ValidationError` that reaches the exception handler by itself, from a bare `Body[T]` or from something the handler
+validated (a stored row, another service's answer), never shows `input`: the value may not be the caller's. Neither
+does the request log, which names the fields that failed and why.
+
+**Upgrading to 26.12.01.** Those errors, and the log line `http_request_failed`, used to show the rejected values.
+
 ### Valid[T] vs. Bare Body[T]
 
 The key difference between `Valid[T]` and bare `Body[T]`:
@@ -690,8 +706,8 @@ The key difference between `Valid[T]` and bare `Body[T]`:
 |-------------------------|-----------------------------------------------|----------------------------------------------|
 | Deserialization         | `model_validate_json(body_bytes)`             | Same                                         |
 | On validation error     | Raw Pydantic `ValidationError` propagates     | Caught and converted to `ValidationException`|
-| HTTP response           | May produce 500 if no converter configured    | Always produces structured 422               |
-| Error detail            | Pydantic's default format                     | `code="VALIDATION_ERROR"`, `context={"errors": [...]}` |
+| HTTP response           | Structured 422, from the exception converter  | Always produces structured 422               |
+| Error detail            | The same, without `input`                     | `code="VALIDATION_ERROR"`, `context={"errors": [...]}` |
 | OpenAPI                 | Same request body schema                      | Same request body schema                     |
 
 **Recommendation:** Use `Valid[T]` for all endpoints that accept user input. It ensures that validation failures always produce clean, structured 422 responses that API consumers can programmatically parse.

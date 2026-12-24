@@ -57,29 +57,48 @@ class ExceptionConverterService:
     def __init__(self, converters: list[ExceptionConverter]) -> None:
         self._converters = converters
 
+    def converter_for(self, exc: Exception) -> ExceptionConverter | None:
+        """The converter that answers *exc*: the first one that can."""
+        return next((converter for converter in self._converters if converter.can_handle(exc)), None)
+
     def convert(self, exc: Exception) -> PyFlyException | None:
         """Convert an exception, returning None if no converter matches."""
-        for converter in self._converters:
-            if converter.can_handle(exc):
-                return converter.convert(exc)
-        return None
+        converter = self.converter_for(exc)
+        return None if converter is None else converter.convert(exc)
+
+
+def validation_detail(error: ValidationError) -> str:
+    """What *error* says, field by field, without the values: fit for a message or a log line."""
+    return "; ".join(f"{'.'.join(str(loc) for loc in item['loc'])}: {item['msg']}" for item in error.errors())
+
+
+def error_text(exc: BaseException) -> str:
+    """The text of *exc* for a log line. ``str()`` of a Pydantic error shows the rejected values; this does not."""
+    return f"Validation failed: {validation_detail(exc)}" if isinstance(exc, ValidationError) else str(exc)
+
+
+def validation_exception(error: ValidationError, *, include_input: bool) -> ValidationException:
+    """*error* as the exception the web layer answers with 422. With *include_input* each entry of
+    ``context["errors"]`` shows the value it rejects, which is only right for a value the caller sent."""
+    return ValidationException(
+        f"Validation failed: {validation_detail(error)}",
+        code="VALIDATION_ERROR",
+        context={"errors": error.errors(include_input=include_input)},
+    )
 
 
 class PydanticExceptionConverter:
-    """Converts Pydantic ValidationError to PyFly ValidationException."""
+    """Converts Pydantic ValidationError to PyFly ValidationException.
+
+    The error may come from anything the handler validated, such as a row of a store or another service's answer, so
+    it does not show the rejected values."""
 
     def can_handle(self, exc: Exception) -> bool:
         return isinstance(exc, ValidationError)
 
     def convert(self, exc: Exception) -> PyFlyException:
         assert isinstance(exc, ValidationError)
-        errors = exc.errors()
-        detail = "; ".join(f"{'.'.join(str(loc) for loc in e['loc'])}: {e['msg']}" for e in errors)
-        return ValidationException(
-            f"Validation failed: {detail}",
-            code="VALIDATION_ERROR",
-            context={"errors": errors},
-        )
+        return validation_exception(exc, include_input=False)
 
 
 class JSONExceptionConverter:
@@ -231,9 +250,8 @@ def default_exception_converters() -> list[ExceptionConverter]:
     """The built-in converter chain consulted for non-PyFly exceptions.
 
     Mirrors Spring's registered ``*ExceptionConverter`` chain (validation, JSON,
-    timeout, persistence). Users can contribute additional converters as beans implementing
-    :class:`ExceptionConverter`; they are appended via
-    :func:`build_exception_converter_service`.
+    timeout, persistence). Users can contribute converters as beans implementing
+    :class:`ExceptionConverter`, before or after these (:func:`build_exception_converter_service`).
     """
     return [
         PydanticExceptionConverter(),

@@ -1,0 +1,114 @@
+# Copyright 2026 Firefly Software Foundation.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""What the answer to a validation error and the request log may contain."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import pytest
+from pydantic import BaseModel, Field
+from starlette.testclient import TestClient
+
+from pyfly.container import rest_controller
+from pyfly.context import ApplicationContext
+from pyfly.core import Config
+from pyfly.web import Body, Valid, post_mapping, request_mapping
+from pyfly.web.adapters.starlette import create_app
+
+SECRET = "s3cr3t-value"
+
+
+class Payment(BaseModel):
+    account: str
+    amount: int = Field(gt=0)
+
+
+class LedgerRow(BaseModel):
+    """What the application reads from a store of its own."""
+
+    balance: int
+
+
+@rest_controller
+@request_mapping("/payments")
+class Payments:
+    @post_mapping("/checked")
+    async def checked(self, payment: Valid[Body[Payment]]) -> dict[str, str]:
+        return {"account": payment.account}
+
+    @post_mapping("/bare")
+    async def bare(self, payment: Body[Payment]) -> dict[str, str]:
+        return {"account": payment.account}
+
+    @post_mapping("/ledger")
+    async def ledger(self) -> dict[str, int]:
+        return {"balance": LedgerRow.model_validate({"balance": SECRET}).balance}
+
+
+@contextmanager
+def _application(*beans: type, **web: Any) -> Iterator[TestClient]:
+    context = ApplicationContext(Config({"pyfly": {"web": web}}))
+    for bean in (Payments, *beans):
+        context.register_bean(bean)
+
+    async def _start() -> None:
+        await context.start()
+
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(_start())
+        yield TestClient(create_app(context=context), raise_server_exceptions=False)
+        loop.run_until_complete(context.stop())
+    finally:
+        loop.close()
+
+
+INVALID = {"account": SECRET, "amount": -5}
+
+
+def test_the_error_of_a_value_the_server_read_does_not_show_it() -> None:
+    with _application() as client:
+        response = client.post("/payments/ledger")
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert response.json()["error"]["context"]["errors"][0]["loc"] == ["balance"]
+    assert SECRET not in response.text
+
+
+def test_the_documented_error_of_a_checked_body_shows_the_rejected_value() -> None:
+    with _application() as client:
+        error = client.post("/payments/checked", json=INVALID).json()["error"]["context"]["errors"][0]
+    assert (error["type"], error["loc"], error["input"]) == ("greater_than", ["amount"], -5)
+
+
+def test_the_rejected_value_can_be_left_out() -> None:
+    with _application(validation={"include-input": False}) as client:
+        response = client.post("/payments/checked", json={"account": SECRET})
+    assert response.json()["error"]["context"]["errors"][0]["type"] == "missing"
+    assert SECRET not in response.text
+
+
+@pytest.mark.parametrize("path", ["/payments/checked", "/payments/bare", "/payments/ledger"])
+def test_the_request_log_names_the_field_and_not_its_value(path: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with _application() as client:
+        client.post(path, json={"account": SECRET})
+    captured = capsys.readouterr()
+    logged = [line for line in (captured.out + captured.err).splitlines() if "http_request_failed" in line]
+    assert len(logged) == 1
+    assert ("balance" if path.endswith("ledger") else "amount") in logged[0]
+    assert SECRET not in logged[0]

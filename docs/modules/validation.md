@@ -159,7 +159,7 @@ error has these fields:
 | `type`  | Error type identifier (e.g. `"missing"`, `"string_type"`) |
 | `loc`   | Location path as a list (e.g. `["age"]` or `["address", "zip"]`) |
 | `msg`   | Human-readable error message                      |
-| `input` | The input value that failed validation            |
+| `input` | The input value that failed validation; the web layer can leave it out of the response with `pyfly.web.validation.include-input: false` |
 
 For nested models, the `loc` path reflects the nesting:
 

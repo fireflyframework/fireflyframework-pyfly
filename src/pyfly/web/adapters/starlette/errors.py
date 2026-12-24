@@ -141,12 +141,28 @@ def _reason_phrase(status: int) -> str:
         return "Error"
 
 
-def _problem_details_enabled(request: Request) -> bool:
-    """Whether RFC 7807 responses are enabled (``request.app`` raises if absent)."""
+def _state_flag(request: Request, name: str, default: bool) -> bool:
+    """A flag ``create_app`` keeps on ``app.state`` (``request.app`` raises if absent)."""
     try:
-        return bool(getattr(request.app.state, "pyfly_problem_details", False))
+        return bool(getattr(request.app.state, name, default))
     except (KeyError, AttributeError):
-        return False
+        return default
+
+
+def _problem_details_enabled(request: Request) -> bool:
+    """Whether RFC 7807 responses are enabled."""
+    return _state_flag(request, "pyfly_problem_details", False)
+
+
+def _without_inputs(context: Any) -> Any:
+    """*context* without the rejected value of each of its ``errors``."""
+    if not isinstance(context, dict) or not isinstance(context.get("errors"), list):
+        return context
+    errors = [
+        {name: value for name, value in error.items() if name != "input"} if isinstance(error, dict) else error
+        for error in context["errors"]
+    ]
+    return {**context, "errors": errors}
 
 
 async def global_exception_handler(request: Request, exc: Exception) -> Response:
@@ -170,6 +186,8 @@ async def global_exception_handler(request: Request, exc: Exception) -> Response
         message = str(exc)
         code = exc.code or type(exc).__name__
         context = _json_safe(exc.context) if exc.context else None
+        if isinstance(exc, ValidationException) and not _state_flag(request, "pyfly_validation_include_input", True):
+            context = _without_inputs(context)
     else:
         status = 500
         message = "Internal server error"

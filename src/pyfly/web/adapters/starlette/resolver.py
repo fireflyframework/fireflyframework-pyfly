@@ -202,18 +202,12 @@ class ParameterResolver:
             # Valid[Body[T]] or Valid[T]: catch Pydantic errors for a structured 422
             from pydantic import ValidationError as PydanticValidationError
 
-            from pyfly.kernel.exceptions import ValidationException
-
             try:
                 return reader.read(body_bytes, param.inner_type)
             except PydanticValidationError as exc:
-                errors = exc.errors()
-                detail = "; ".join(f"{'.'.join(str(loc) for loc in e['loc'])}: {e['msg']}" for e in errors)
-                raise ValidationException(
-                    f"Validation failed: {detail}",
-                    code="VALIDATION_ERROR",
-                    context={"errors": errors},
-                ) from exc
+                from pyfly.web.converters import validation_exception
+
+                raise validation_exception(exc, include_input=True) from exc
         return reader.read(body_bytes, param.inner_type)
 
     def _resolve_header(self, request: Request, param: ResolvedParam) -> Any:

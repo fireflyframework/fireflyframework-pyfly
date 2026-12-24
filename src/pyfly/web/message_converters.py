@@ -207,6 +207,11 @@ def install_serialization_state(app: Any, context: Any) -> None:
             converters = override
     app.state.pyfly_message_converters = converters
 
+    app.state.pyfly_validation_include_input = (
+        str(context.config.get("pyfly.web.validation.include-input", "true")).lower() in ("true", "1", "yes")
+        if context is not None
+        else True
+    )
     app.state.pyfly_problem_details = (
         str(context.config.get("pyfly.web.problem-details.enabled", "false")).lower() in ("true", "1", "yes")
         if context is not None
