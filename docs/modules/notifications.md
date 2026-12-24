@@ -83,6 +83,14 @@ In-memory Jinja2 engine.  Templates are raw Jinja2 source strings keyed by
 Raises `ImportError` if `jinja2` is not installed — install
 `pyfly[notifications]` to include it.
 
+Templates render in Jinja2's sandbox. Variables, attributes, methods, filters, loops and macros work as usual. Names
+that start with an underscore and other interpreter internals do not: reaching through one raises `ValueError`. The
+sandbox limits what a template can touch, not how long it runs or how much text it produces, so review a template
+before you publish it, and pass text from users as a **variable**, never as part of the template.
+
+> **Upgrading to 26.12.01.** Earlier releases rendered without the sandbox. A template that read an internal
+> attribute, such as `{{ value.__class__.__name__ }}`, now fails: compute that value in Python and pass it in.
+
 ```python
 from pyfly.notifications.template import Jinja2TemplateEngine
 

@@ -50,7 +50,8 @@ class Jinja2TemplateEngine:
     """Template engine backed by Jinja2 (``pip install pyfly[notifications]``).
 
     Templates are stored in-memory as raw Jinja2 source strings, keyed by
-    *template_id*.  ``autoescape=True`` is enabled so HTML is safe by default.
+    *template_id*.  ``autoescape=True`` is enabled so HTML is safe by default,
+    and they render in Jinja2's sandbox.
 
     Parameters
     ----------
@@ -72,24 +73,32 @@ class Jinja2TemplateEngine:
     def _get_env(self) -> object:
         if self._env is None:
             try:
-                from jinja2 import Environment  # noqa: PLC0415
+                from jinja2.sandbox import SandboxedEnvironment  # noqa: PLC0415
             except ImportError as exc:
                 msg = "Jinja2TemplateEngine requires jinja2 — `pip install pyfly[notifications]`"
                 raise ImportError(msg) from exc
-            self._env = Environment(autoescape=True)
+            # Templates are kept as data that people edit: one gets the values it is given and never the
+            # interpreter behind them.
+            self._env = SandboxedEnvironment(autoescape=True)
         return self._env
 
     async def render(self, template_id: str, data: dict[str, object]) -> str:
-        """Render *template_id* with *data* and return the HTML string."""
+        """Render *template_id* with *data* and return the HTML string; raises ``ValueError`` when the template
+        reaches for something a template may not use."""
         if template_id not in self._templates:
             msg = f"Unknown template_id: {template_id!r}. Available: {sorted(self._templates)}"
             raise KeyError(msg)
         env = self._get_env()
         from jinja2 import Environment  # noqa: PLC0415
+        from jinja2.exceptions import SecurityError  # noqa: PLC0415
 
         assert isinstance(env, Environment)
         tmpl = env.from_string(self._templates[template_id])
-        return str(tmpl.render(**data))
+        try:
+            return str(tmpl.render(**data))
+        except SecurityError as exc:
+            msg = f"Template {template_id!r} uses something that is not allowed in a notification: {exc}"
+            raise ValueError(msg) from exc
 
 
 class NoOpTemplateEngine:
