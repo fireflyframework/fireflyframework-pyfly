@@ -286,10 +286,10 @@ pip install -e .
 ### Extras Syntax
 
 In a project that does not have PyFly yet, name the wheel of the release you want, with the extras. For release
-`v26.11.08`:
+`v26.12.01`:
 
 ```bash
-uv add "pyfly[web,data-relational] @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/download/v26.11.08/pyfly-26.11.8-py3-none-any.whl"
+uv add "pyfly[web,data-relational] @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/download/v26.12.01/pyfly-26.12.1-py3-none-any.whl"
 ```
 
 From then on the project keeps that source, and an extra is added by its name. The guides write it this way:
@@ -541,7 +541,7 @@ PyFly Doctor
     ✓ mypy — Type checker
 
   PyFly packages:
-    ✓ pyfly v26.11.08
+    ✓ pyfly v26.12.01
 
   All checks passed!
 ```

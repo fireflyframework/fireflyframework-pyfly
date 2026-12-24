@@ -6,16 +6,64 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## Unreleased
+## v26.12.01 (2026-12-24)
 
-Read the upgrade notes of the guides for [models](docs/modules/agentic/models.md#which-credential-and-which-endpoint),
-[embedders](docs/modules/agentic/embeddings.md#which-key-and-which-address),
-[HttpTool](docs/modules/agentic/tools.md#default-headers),
-[prompts](docs/modules/agentic/prompts.md), and
-[costs](docs/modules/agentic/observability.md#cost-resolution) before you upgrade an application that uses Agentic.
-[Pydantic AI 2.84.0](docs/modules/agentic/migration.md#pydantic-ai-2840-and-current-claude-prices) has its own.
+**This release has security fixes: upgrade every application that uses an earlier one.** Read
+[Upgrading](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/upgrading.md) first. It says in one page what an existing application notices, and what to do.
 
-### Breaking changes
+### Check whom you wrote to
+
+**People who had opted out were still written to, even with the right setting.** The email, SMS, and push services
+that PyFly configures never received the preference service, so neither `pyfly.notifications.preference.store` nor a
+`NotificationPreferenceService` bean of your own had any effect. Opt-outs take effect from this release on, but the
+upgrade does not undo what was sent: compare the opt-outs that you keep with the messages that you sent after them. A
+service that your own code builds with a `preference_service` was not affected.
+
+### Breaking changes that can stop the start
+
+Start the application once with its production configuration before you deploy it, and you have seen them.
+
+- A singleton that cannot be built stops the start. It was skipped with a DEBUG line, and the application ran without
+  its listeners, jobs, and endpoints. `pyfly.context.allow-unresolvable-beans: true` starts without such beans
+  meanwhile ([guide](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/dependency-injection.md#beans-that-cannot-be-built)).
+- An unknown name stops the start in every setting that chooses among a few: providers, stores, engines, and modes.
+  It gave the default one without a word ([list](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/configuration.md#provider-names)).
+- E-signatures have no default provider. An application that injects `ESignatureService` names its provider, or
+  `noop` for the development stand-in, which marked every envelope as signed
+  ([guide](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/ecm.md#auto-configuration--provider-selection)).
+- `pyfly.notifications.template.engine: jinja2` without Jinja installed stops the start.
+
+### Breaking changes in what an application does
+
+- **Webhooks.** `WebhookProcessor.process()` raises when a listener fails, so that the provider sends the event
+  again: answer it with a server error. `on_error()` must return `True` to take charge of an event. Duplicates are told by the
+  signed body and no longer by `X-Idempotency-Key`: a source that sends equal bodies for different events needs an
+  `event_ids` function ([guide](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/webhooks.md#upgrading-to-261201)).
+- **`Idempotency-Key`.** A key belongs to an authenticated caller and is ignored for anybody else, unless the handler has
+  `@allow_anonymous_idempotency`. A second request while the first one runs gets 409, and a key reused for another
+  request gets 422 ([guide](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/web-filters.md#idempotencywebfilter)).
+- **Notifications.** An SMS or a push that may have gone out is `UNKNOWN`, no longer `FAILED`: send only `FAILED` ones
+  again. The templates that you register are rendered by the engine that you configured
+  ([guide](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/notifications.md#preferences--opt-out)).
+- **Commands and queries.** Their errors are answered with the status and code of the error that the handler raised, no
+  longer all with 400 ([guide](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/cqrs.md)).
+- **Parameters.** `?flag=false` is `False`, text that is not of the declared type gets 400, and a value outside its
+  declared limits gets 422 ([guide](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/web.md#type-coercion)).
+- **Event listeners.** `@event_listener("order.*")` registered nothing and now runs: remove a subscription that you
+  added by hand, or the handler runs twice. `event_types="order.*"` matched every event and now matches only those
+  ([guide](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/events.md#event_listener)).
+- A controller that its profile or its conditions leave out answers 404.
+- Liveness no longer depends on the database, the broker, or the cache. When one is away the process leaves the load
+  balancer and is not restarted ([guide](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/actuator.md)).
+
+### Breaking changes in Agentic
+
+Read the upgrade notes of the guides for [models](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/agentic/models.md#which-credential-and-which-endpoint),
+[embedders](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/agentic/embeddings.md#which-key-and-which-address),
+[HttpTool](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/agentic/tools.md#default-headers),
+[prompts](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/agentic/prompts.md), and
+[costs](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/agentic/observability.md#cost-resolution) before you upgrade an application that uses Agentic.
+[Pydantic AI 2.84.0](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/agentic/migration.md#pydantic-ai-2840-and-current-claude-prices) has its own.
 
 - `base_url` of a model specification now counts for Anthropic, Google, Mistral, and Bedrock, where it
   was ignored. A stale value now receives the credential: remove or correct it.
@@ -50,14 +98,74 @@ Read the upgrade notes of the guides for [models](docs/modules/agentic/models.md
 - `agentic` requires Jinja 3.1.6, Pydantic AI 2.84.0, and genai-prices 0.4.1; `agentic-binary` requires
   pypdf 7.
 
+### Security
+
+- Idempotent responses are replayed only to the authenticated caller they were made for, in the same tenant, and after
+  the authorization rules have run. A 401, 403, or 429 is never stored.
+- Webhook events are identified by what their signature covers, and the signed digest of a Twilio JSON body is checked.
+- Answers and the request log no longer repeat values that the server read, nor the address of a failed call to
+  another service.
+- Notification templates render in Jinja's sandbox, and access to interpreter internals raises `ValueError`.
+- The development SMS and push providers no longer log the number, the title, or the text of a message.
+- An unknown token store name stops the start, instead of keeping revocations in the memory of one process.
+- `pyfly.web.correlation.accept-tenant-header: false` ignores the tenant that a caller claims.
+- New projects and the installation instructions name the wheel of the GitHub release. PyFly is not published on PyPI,
+  where another project has its name; `pyfly add` warns when a project depends on that name alone.
+- A provider credential travels only to an address that its own source chose, for models, embedders, and
+  vector stores. Owned clients of models do not follow redirects.
+- `HttpTool` sends its default headers only to listed origins, drops them on a redirect to another one, and
+  refuses headers of the model that name another site beside them.
+- Prompt templates cannot reach the interpreter.
+- Raise pypdf, dnspython, filelock, oauthlib, pyasn1, semver, and soupsieve to releases with security fixes.
+- **Advisories without a fix that PyFly can take:** chromadb, orjson, Pillow, and ragas, which arrive only with optional
+  Agentic extras, and virtualenv, which only the development group of this repository installs. The
+  [dependency guide](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/dependency-updates.md#known-advisories-and-the-packages-that-carry-them) says which extras
+  and what to do.
+- GitHub attests the wheel and the source distribution of each release:
+  `gh attestation verify pyfly-26.12.1-py3-none-any.whl --repo fireflyframework/fireflyframework-pyfly`.
+
+### New metric series
+
+The buses, transactions, notifications, webhooks, and rules that PyFly configures never received the metrics registry.
+They count now, so these series appear ([guide](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/modules/observability.md#metricsregistry)):
+
+- `firefly_cqrs_command_*` and `firefly_cqrs_query_*`: processed, failed, and time; also validation failures of commands.
+- `pyfly_notifications_sent_total`, `_failed_total`, `_suppressed_total`, and the new `_unknown_total`.
+- `pyfly_rule_evaluations_total`, `pyfly_rules_matched_total`, `pyfly_rule_actions_fired_total`, and
+  `pyfly_rule_errors_total`.
+- `pyfly_webhooks_duplicates_total`, new: the ignored deliveries, by source and by what told them.
+
 ### Added
 
+- Regional locales and variants: `pyfly.i18n.supported-locales`, and messages that fall back from `ca-ES-valencia` to
+  `ca-ES` and `ca` before the default locale.
+- `pyfly.eda.outbox.unmatched-events: dead-letter` keeps the events that no handler subscribes to. By default they are
+  settled as before, now with a warning and a count.
+- `pyfly.context.fail-on-scan-error: true` stops the start when a module of a scanned package cannot be imported. By
+  default the module is left out as before, now with a warning.
+- The health indicator `eda_delivery` fails liveness when the process stopped delivering events for good.
+- `WebhookEvent.duplicate` says that a delivery was ignored, and `event.headers` finds a header whatever its case.
+- `NotSentError` lets a notification provider of your own say that nothing was sent.
+- `pyfly.web.validation.include-input: false` leaves the rejected value out of validation errors.
+- `public_message` of an exception class says what its caller is told.
+- Your own bean for the port of a provider, a preference service, or a template engine replaces the configured one.
+- Test on Python 3.14 and 3.15, and on PostgreSQL 18 and 19. On Python 3.15 the extras that need `onnxruntime` do not
+  install yet.
 - `ModelClientPolicy` accepts Anthropic and Bedrock for retries and timeouts.
 - `HttpTool(default_header_origins=...)` lists the hosts that receive the default headers.
 - `CredentialAddressError` is public, and `AzureEmbedder` can take its endpoint from the environment.
 
 ### Fixed
 
+- `@disable_idempotency` works on a controller method, and answers with 204 and 205 are kept for a retry.
+- A send is no longer reported as an error because its counter failed.
+- An exception converter of your own with a negative `@order` replaces a built-in one, also for `Valid[Body[T]]`.
+- Unknown routes and refused CSRF checks answer as problem documents when `pyfly.web.problem-details.enabled` is set.
+- A parameter of a class of your own is built with the constructor of the class.
+- Processes that start together on a new database create the audit journal once, instead of failing.
+- `pyfly.server.http: 2` without quotes starts Granian.
+- A bean declared as a union is named after its members on Python 3.14 and later.
+- The Lumen sample names a cache provider that exists, and CI runs its tests.
 - New installations work with the Anthropic SDK 2.x, which failed on every Claude call with history or tools.
 - Honor `max_retries=0` on Bedrock, which made up to five attempts.
 - Record Anthropic models in the automatic audit, and Bedrock models built with one attempt. A request that
@@ -65,20 +173,13 @@ Read the upgrade notes of the guides for [models](docs/modules/agentic/models.md
 - Price each Claude 5.x model at its own rate, with the regional rate of Bedrock.
 - Detect common Spanish, French, and German orders to ignore the instructions in the prompt guard.
 
-### Security
-
-- A provider credential travels only to an address that its own source chose, for models, embedders, and
-  vector stores. Owned clients of models do not follow redirects.
-- `HttpTool` sends its default headers only to listed origins, drops them on a redirect to another one, and
-  refuses headers of the model that name another site beside them.
-- Prompt templates cannot reach the interpreter.
-- Raise pypdf, dnspython, filelock, oauthlib, pyasn1, semver, and soupsieve to releases with security fixes.
-  The [dependency guide](docs/dependency-updates.md#known-advisories-and-the-packages-that-carry-them) lists the
-  advisories without a fix.
-
 ### Documentation
 
+- [Upgrading](https://github.com/fireflyframework/fireflyframework-pyfly/blob/v26.12.01/docs/upgrading.md) is new. The filter guide lists the CSRF filter at its real place, and both editions of
+  the book describe webhooks and signatures as they work.
 - Agent budgets count the spend of one process, not of a deployment.
+
+---
 
 ## v26.11.08 (2026-11-13)
 

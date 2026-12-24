@@ -64,6 +64,7 @@ rare case where a substantial change needs an additional review window.
 
 | Version | Date | Notes |
 |---------|------|-------|
+| `26.12.01` | 2026-12-24 | Security fixes, opt-outs that take effect, webhooks and idempotency keys told by who signed or signed in, a start that fails on what cannot work, Python 3.15 and PostgreSQL 19. |
 | `26.11.08` | 2026-11-13 | Native OpenRouter support, Agentic isolation, telemetry and management security corrections. |
 | `26.11.07` | 2026-11-02 | Typed streaming responses, public OAuth validation and opt-in credential isolation. |
 | `26.11.06` | 2026-11-02 | Transactional independent approvals and fenced worker continuation through native Data and Audit. |
@@ -138,20 +139,20 @@ shipped, with the version metadata updated.
 
 ```python
 import pyfly
-print(pyfly.__version__)  # → "26.11.08"
+print(pyfly.__version__)  # → "26.12.01"
 ```
 
 The CLI reads the installed distribution metadata and reports the normalized
 package version:
 
 ```bash
-pyfly --version            # → pyfly, version 26.11.8
+pyfly --version            # → pyfly, version 26.12.1
 ```
 
 The startup banner displays the leading-zero form:
 
 ```
-:: PyFly Framework :: (v26.11.08) (Python 3.13.9)
+:: PyFly Framework :: (v26.12.01) (Python 3.13.9)
 ```
 
 ---

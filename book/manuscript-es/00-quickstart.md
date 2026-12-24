@@ -71,7 +71,7 @@ Esa orden crea una carpeta `lumen/`, un `pyproject.toml`, un `pyfly.yaml` y un Ã
 ```bash
 mkdir lumen && cd lumen
 uv init --package --name lumen
-uv add "pyfly[cli,web,data-relational] @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/download/v26.11.08/pyfly-26.11.8-py3-none-any.whl"
+uv add "pyfly[cli,web,data-relational] @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/download/v26.12.01/pyfly-26.12.1-py3-none-any.whl"
 uv add "pydantic>=2.5"
 uv add --dev "pytest>=8" "pytest-asyncio>=0.24" "httpx>=0.27"
 ```
