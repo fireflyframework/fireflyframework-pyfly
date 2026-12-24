@@ -62,7 +62,8 @@ def _origin(url: str) -> _Origin | None:
         origin = parts.scheme, parts.hostname, port
         if httpx is not None:
             other = httpx.URL(url)
-            if (other.scheme, other.host, other.port or port) != origin:
+            # The host as it is sent: ``host`` shows a punycode name in Unicode.
+            if (other.scheme, other.raw_host.decode("ascii"), other.port or port) != origin:
                 return None
     except Exception:  # noqa: BLE001 - whatever a parser refuses is not an address
         return None
@@ -79,6 +80,50 @@ def _listed_origin(entry: str) -> _Origin:
             "for https, or 'http://localhost:8080' for another scheme or port."
         )
     return origin
+
+
+#: Headers by which a proxy or a shared host picks the site or the path of a request.
+_SITE_HEADERS = frozenset(
+    {
+        "host",
+        "x-forwarded-host",
+        "x-forwarded-server",
+        "x-host",
+        "forwarded",
+        "x-original-url",
+        "x-rewrite-url",
+    }
+)
+#: Headers that say where a request ends and what the connection does next. The transport writes them.
+_FRAMING_HEADERS = frozenset({"transfer-encoding", "content-length", "connection", "upgrade", "te", "trailer"})
+
+
+def _plain_name(name: str) -> str:
+    """The name as a server may read it: some take an underscore for a hyphen."""
+    return name.strip().lower().replace("_", "-")
+
+
+def _refuse_framing(headers: Mapping[str, str]) -> None:
+    """Refuse a header of the model that changes how a server or a proxy reads the request."""
+    for name, value in headers.items():
+        if any(ord(character) < 32 and character != "\t" for character in f"{name}{value}"):
+            raise ValueError("HttpTool does not send a header that is not one line")
+        plain = _plain_name(name)
+        if plain in _FRAMING_HEADERS or plain.startswith("proxy-"):
+            raise ValueError(
+                f"HttpTool does not send the {name!r} header of the model: it changes how the request is read, and a "
+                "proxy could find a second request in it. Leave it out; the transport writes it."
+            )
+
+
+def _refuse_another_site(headers: Mapping[str, str]) -> None:
+    """Refuse a header of the model that names another site while the default headers go with the request."""
+    for name in headers:
+        if _plain_name(name) in _SITE_HEADERS:
+            raise ValueError(
+                f"HttpTool does not send the {name!r} header of the model together with default_headers: it could "
+                "take them to another site behind the same address. Leave it out."
+            )
 
 
 class _Redirects(urllib.request.HTTPRedirectHandler):
@@ -149,6 +194,10 @@ class HttpTool(AgentTool):
             ],
         )
         self._client: Any = None  # before any refusal: __del__ reads it
+        if isinstance(default_header_origins, str):
+            raise TypeError(
+                f"default_header_origins takes a list of origins, not one text: [{default_header_origins!r}]"
+            )
         if default_headers and not default_header_origins:
             raise ValueError(
                 "HttpTool has default_headers and no default_header_origins. The model chooses the address of each "
@@ -204,10 +253,13 @@ class HttpTool(AgentTool):
         method: str = kwargs.get("method", "GET").upper()
         body: str | None = kwargs.get("body")
         chosen: dict[str, str] = dict(kwargs.get("headers") or {})
+        _refuse_framing(chosen)
         defaults: dict[str, str] = {}
         if self._default_headers and self._listed(url):
             replaced = {name.lower() for name in chosen}
             defaults = {name: value for name, value in self._default_headers.items() if name.lower() not in replaced}
+        if defaults:
+            _refuse_another_site(chosen)
         headers = {**defaults, **chosen}
 
         if self._native_client is None and self._managed_runtime is not None:

@@ -629,14 +629,23 @@ http_tool = HttpTool(
   borrowed client, a request that carries them is not redirected at all: the tool returns the
   redirect response.
 - A header that the model sends replaces the default one of the same name.
+- Beside the default headers, the model cannot send `Host`, `X-Forwarded-Host`,
+  `X-Forwarded-Server`, `X-Host`, `Forwarded`, `X-Original-URL`, or `X-Rewrite-URL`: a proxy or a
+  shared host picks the site by them.
 - Credentials that a borrowed `HttpClientPort` adds by itself go to every address that the
   model asks for. Give the tool a client without credentials.
+
+The model can never send `Transfer-Encoding`, `Content-Length`, `Connection`, `Upgrade`, `TE`,
+`Trailer`, a `Proxy-*` header, or a header with a line break, with or without default headers.
+They change where a request ends, and a proxy could read a second one in it. The transport writes
+them itself.
 
 The standalone transports request only `http` and `https` URLs.
 
 > **Upgrading.** Earlier releases sent the default headers to every address, also after a
 > redirect to another host. Add `default_header_origins` where you use `default_headers`. A
-> standalone tool with `use_pool=False` could also read `file:` URLs; it no longer can.
+> standalone tool with `use_pool=False` could also read `file:` URLs; it no longer can. A call in
+> which the model sets one of the refused headers now fails with a `ToolError` that names it.
 
 ### Explicit standalone transport
 

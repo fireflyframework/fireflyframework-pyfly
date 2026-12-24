@@ -17,6 +17,7 @@ from urllib.response import addinfourl
 import httpx
 import pytest
 
+from pyfly.agentic.exceptions import ToolError
 from pyfly.agentic.tools.builtins import HttpTool
 
 KEY = {"X-Api-Key": "application-key", "Authorization": "Bearer application-key"}
@@ -191,3 +192,75 @@ async def test_only_web_addresses_are_requested(wire: Wire, pooled: bool, url: s
     with pytest.raises(Exception, match="(?i)http|protocol|scheme|url"):
         await call(HttpTool(use_pool=pooled), url)
     assert wire.sent == []
+
+
+def test_one_text_is_not_a_list_of_origins() -> None:
+    with pytest.raises(TypeError, match="a list"):
+        HttpTool(default_headers=KEY, default_header_origins="localhost")
+
+
+async def test_a_punycode_host_is_one_exact_host(wire: Wire, pooled: bool) -> None:
+    tool = HttpTool(use_pool=pooled, default_headers=KEY, default_header_origins=["xn--bcher-kva.example"])
+    await call(tool, "https://xn--bcher-kva.example/x")
+    assert wire.keyed() == {"https://xn--bcher-kva.example/x": True}
+
+
+OTHER_SITE = [
+    "Host",
+    "X-Forwarded-Host",
+    "X-Forwarded-Server",
+    "X-Host",
+    "Forwarded",
+    "X-Original-URL",
+    "X-Rewrite-URL",
+]
+FRAMING = ["Transfer-Encoding", "Content-Length", "Connection", "Upgrade", "TE", "Trailer", "Proxy-Authorization"]
+
+
+@pytest.mark.parametrize("name", [*OTHER_SITE, "host", "HOST ", "x_forwarded_host"])
+async def test_the_model_cannot_name_another_site_beside_the_default_headers(
+    wire: Wire, pooled: bool, name: str
+) -> None:
+    tool = HttpTool(use_pool=pooled, default_headers=KEY, default_header_origins=["api.example.com"])
+    with pytest.raises(ToolError, match="another site"):
+        await call(tool, API, headers={name: "other.example.com"})
+    assert wire.sent == []
+
+
+@pytest.mark.parametrize("name", OTHER_SITE)
+async def test_the_model_can_name_a_site_without_the_default_headers(wire: Wire, pooled: bool, name: str) -> None:
+    tool = HttpTool(use_pool=pooled, default_headers=KEY, default_header_origins=["api.example.com"])
+    await call(tool, "https://other.example.com/", headers={name: "virtual.example.com"})
+    assert wire.sent[0][1][name.lower()] == "virtual.example.com"
+    assert not any(wire.keyed().values())
+
+
+@pytest.mark.parametrize(
+    "name", [*FRAMING, "transfer-encoding", "Transfer-Encoding ", "content_length", "Proxy-Anything"]
+)
+async def test_the_model_never_changes_how_a_request_is_read(wire: Wire, pooled: bool, name: str) -> None:
+    with pytest.raises(ToolError, match="how the request is read"):
+        await call(HttpTool(use_pool=pooled), API, method="POST", body="x", headers={name: "chunked"})
+    assert wire.sent == []
+
+
+@pytest.mark.parametrize("headers", [{"X-A": "1\r\nTransfer-Encoding: chunked"}, {"X-A\nHost": "x"}, {"X-A": "1\x00"}])
+async def test_a_header_of_the_model_is_one_header(wire: Wire, pooled: bool, headers: dict[str, str]) -> None:
+    with pytest.raises(ToolError, match="one line"):
+        await call(HttpTool(use_pool=pooled), API, headers=headers)
+    assert wire.sent == []
+
+
+@pytest.mark.parametrize("name", ["Host", "Transfer-Encoding"])
+async def test_a_borrowed_client_is_not_asked_for_them_either(name: str) -> None:
+    port = Port()
+    tool = HttpTool(client=port, default_headers=KEY, default_header_origins=["api.example.com"])
+    with pytest.raises(ToolError, match="HttpTool does not send"):
+        await tool.execute(url=API, headers={name: "other.example.com"})
+    assert port.calls == []
+
+
+async def test_an_authorization_of_the_model_replaces_the_default_one(wire: Wire, pooled: bool) -> None:
+    tool = HttpTool(use_pool=pooled, default_headers=KEY, default_header_origins=["api.example.com"])
+    await call(tool, API, headers={"authorization": "Bearer chosen"})
+    assert wire.sent[0][1]["authorization"] == "Bearer chosen"
