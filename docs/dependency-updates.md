@@ -69,7 +69,7 @@ do not reuse their removed backend installation instructions for this hotfix.
 | Dependency | Current selection | Compatibility boundary |
 | --- | --- | --- |
 | OpenAI SDK (`agentic-openai-embeddings`, `agentic-azure-embeddings`) | `>=3.36.0`; lock `3.37.0` | Reconcile lower application pins when selecting either embedding extra. |
-| pypdf (`agentic-binary`) | `>=6.21.2`; lock `6.21.2` | Reconcile lower application pins for binary ingestion. |
+| pypdf (`agentic-binary`) | `>=7.4.2,<8`; lock `7.4.2` | Reconcile lower application pins for binary ingestion. |
 | FastAPI (`fastapi`) | `>=0.158.0`; lock `0.162.0` | Reconcile lower application pins when selecting the FastAPI adapter. |
 | SQLAlchemy | `>=2.0.50`; lock `2.1.6` | Preserve qualified 2.0 applications while exercising the newer 2.1 selection in repository environments. |
 | PyYAML (book toolchain) | `>=6.0.3,<7`; installed `6.0.3` | Keep documentation parsing within the supported 6.x series. |
@@ -88,6 +88,26 @@ The last row is a compatible minimum, not a claim that every newer release can
 coexist with all extras. Let the resolver honor the complete graph rather than
 forcing individual requested major versions. Keep optional evaluation and
 sandbox dependencies out of installations that do not need them.
+
+## Known advisories and the packages that carry them
+
+Checked on 2026-12-24 with `osv-scanner scan source -L uv.lock`. Repeat the check on your own
+lock: an application resolves its own versions.
+
+**Raised.** pypdf 7.4.2 (`agentic-binary` now requires pypdf 7: reconcile a lower pin of your
+own), dnspython 2.9.2, filelock 4.7.0, oauthlib 4.0.1, pyasn1 0.6.5, semver 3.2.2, and
+soupsieve 4.1.6. Only pypdf has a constraint in PyFly. The others arrive through other
+packages, so run `uv lock --upgrade-package <name>` in your application to get the fix.
+
+**Without a fix that PyFly can take.** None of these is in the core or in the `agentic` extra:
+
+| Package | Arrives with | Advisory | What to do |
+| --- | --- | --- | --- |
+| chromadb 1.5.9 | `agentic-vectorstores-chroma`, `agentic-all` | Code injection and missing tenant checks in the Chroma server | Do not expose a Chroma server; use the embedded client for one trust domain, or pgvector. See the [vector store guide](modules/agentic/vectorstores.md). |
+| orjson 3.13.0 | `agentic-vectorstores-chroma`, `agentic-vectorstores-pinecone`, `agentic-evaluation`, `agentic-all` | Memory errors when it reads or writes crafted JSON | Leave these extras out where you do not use them. PyFly itself does not call orjson. |
+| Pillow 13.0.0 | `agentic-binary`, `agentic-voyage-embeddings`, `agentic-all` | `ImageMath` division can stop the process | PyFly does not call `ImageMath`; do not evaluate expressions from users with it. |
+| ragas 0.2.6 | `agentic-evaluation` | Reads files and URLs named in multimodal samples | Evaluate only datasets you trust, outside production. |
+| virtualenv 21.14.5 | the repository's development group | Several, in how it creates environments and downloads their first packages | Not installed by any extra. The xAI SDK needs `packaging<26` and the fixed release needs 26.3. |
 
 ## Monty 0.0.23 execution migration
 
