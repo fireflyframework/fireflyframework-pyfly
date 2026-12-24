@@ -170,8 +170,8 @@ the specification and the environment, and the factory never mixes them:
 Anything else fails with `ModelBuildError` before a client exists:
 
 - **`base_url` alone, while the environment holds a key for that client** (`OPENAI_API_KEY`,
-  `OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `AZURE_OPENAI_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`). Say which credential
-  belongs to the address: `Credential.api_key(os.environ["OPENAI_API_KEY"])`, or any text for an
+  `OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `AZURE_OPENAI_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`).
+  Say which credential belongs to the address: `Credential.api_key(os.environ["OPENAI_API_KEY"])`, or any text for an
   endpoint without authentication. Anthropic, Google, and Mistral always need the credential.
 - **`credential` alone, for a provider without an endpoint of its own**: Azure, Ollama,
   `deepseek`, `groq`, a private gateway, or any vendor served by another provider's
@@ -190,25 +190,35 @@ Anything else fails with `ModelBuildError` before a client exists:
 
 A `base_url` that only repeats the environment's address, such as
 `base_url=os.environ["AZURE_OPENAI_ENDPOINT"]`, still belongs to the environment and uses its key.
+This works for the provider that owns the variable. A provider without an address variable of its
+own (`deepseek`, `groq`, `xai`, a private gateway) is refused even when its `base_url` repeats
+`OPENAI_BASE_URL`: state its credential, or use `provider="openai"`.
 [Embedders](embeddings.md#which-key-and-which-address) and vector stores follow the same rule.
 
 Some values are not credentials and keep their usual behavior:
 
 - On Bedrock, a role or key pair of the machine signs a request to `base_url`, such as a private
-  endpoint. Its secret does not travel; a session token does, and is useless without the secret. Region and profile settings keep their AWS meaning.
+  endpoint. Its secret does not travel; a session token does, and is useless without the secret.
+  Region and profile settings keep their AWS meaning.
 - `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` are identifiers. The OpenAI SDK sends them with every
   request, also to a `base_url`.
 
 The clients never follow a redirect to another address. The builders in `BUILDERS` apply the same
 rule as `ModelFactory`.
 
-> **Upgrading.** Earlier releases let the environment redirect or replace an explicit credential,
-> and sent `OPENAI_API_KEY`, or `OPENROUTER_API_KEY` for OpenRouter, to the `base_url` of any
-> specification of those providers. If a build
-> now fails, state both parts on the specification, and move the headers of a specification from
-> the environment to `extra_headers`: `base_url` for a gateway or an Azure resource
-> that was configured with a variable, and `credential` for an endpoint that used the key of the
-> environment.
+> **Upgrading.** Check these before you deploy:
+>
+> - **`base_url` now counts for Anthropic, Google, Mistral, and Bedrock.** Earlier releases
+>   ignored it there. An old value that nobody noticed now receives the credential of the
+>   specification: remove it or correct it.
+> - An explicit credential no longer follows `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`,
+>   `GOOGLE_GEMINI_BASE_URL`, `OLLAMA_BASE_URL`, `AZURE_OPENAI_ENDPOINT`, or `AWS_ENDPOINT_URL`.
+>   Set `base_url`.
+> - A `base_url` no longer receives `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, or any other key of the
+>   environment, unless it repeats the environment's address. Set `credential`.
+> - An empty credential fails instead of using the environment. Use `Credential.none()` for that.
+> - A `credential` or a `base_url` fails while `ANTHROPIC_CUSTOM_HEADERS` or
+>   `OPENAI_CUSTOM_HEADERS` is set. Move those headers to `extra_headers`.
 
 A spec that cannot be followed — an unknown class, a reference with no resolver, a Bedrock
 credential of the wrong shape, invalid Azure configuration — raises `ModelBuildError` naming

@@ -586,14 +586,51 @@ async def test_an_embedder_or_store_without_a_key_uses_the_environment_and_never
     assert wire.requests and AMBIENT in wire.requests[0][1]
 
 
-async def test_an_address_that_repeats_the_environment_keeps_the_key_of_the_environment(
-    wire: Wire, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("policy", [None, ModelClientPolicy()], ids=["plain", "policy"])
+@pytest.mark.parametrize(
+    ("provider", "address", "key"),
+    [
+        ("anthropic", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"),
+        ("openai", "OPENAI_BASE_URL", "OPENAI_API_KEY"),
+        ("openai-responses", "OPENAI_BASE_URL", "OPENAI_API_KEY"),
+        ("ollama", "OLLAMA_BASE_URL", "OLLAMA_API_KEY"),
+        ("azure", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY"),
+        ("google", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_API_KEY"),
+        ("bedrock", "AWS_ENDPOINT_URL", "AWS_BEARER_TOKEN_BEDROCK"),
+    ],
+)
+async def test_a_base_url_that_repeats_the_environment_keeps_the_key_of_the_environment(
+    wire: Wire,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    address: str,
+    key: str,
+    policy: ModelClientPolicy | None,
 ) -> None:
-    monkeypatch.setenv("AZURE_OPENAI_API_KEY", AMBIENT)
-    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://azure.ambient.invalid")
-    assert await deliver("embeddings/providers/azure.py", None, "https://azure.ambient.invalid/") is None
-    assert await send(described("azure", Credential.none(), "https://azure.ambient.invalid")) is None
-    assert [urlsplit(url).hostname for url, _ in wire.requests] == ["azure.ambient.invalid"] * 2
+    if policy is not None and provider in {"azure", "google"}:
+        pytest.skip("the client policy does not support this provider")
+    monkeypatch.setenv(key, AMBIENT)
+    monkeypatch.setenv(address, "https://environment.ambient.invalid")
+    assert await send(described(provider, Credential.none(), "https://environment.ambient.invalid/"), policy) is None
+    ((url, content),) = wire.requests
+    assert urlsplit(url).hostname == "environment.ambient.invalid" and AMBIENT in content.replace(url, "")
+
+
+@pytest.mark.parametrize("module", ["embeddings/providers/openai.py", "embeddings/providers/azure.py"])
+async def test_an_embedder_address_that_repeats_the_environment_keeps_the_key_of_the_environment(
+    wire: Wire, monkeypatch: pytest.MonkeyPatch, module: str
+) -> None:
+    for name in ("OPENAI_BASE_URL", "AZURE_OPENAI_ENDPOINT"):
+        monkeypatch.setenv(name, "https://environment.ambient.invalid")
+    monkeypatch.setenv(CASES[module].ambient_key or "", AMBIENT)
+    assert await deliver(module, None, "https://environment.ambient.invalid/") is None
+    ((url, content),) = wire.requests
+    assert urlsplit(url).hostname == "environment.ambient.invalid" and AMBIENT in content
+
+
+def test_the_refusal_is_part_of_the_public_api() -> None:
+    assert pyfly.agentic.CredentialAddressError is CredentialAddressError
+    assert "CredentialAddressError" in pyfly.agentic.__all__
 
 
 def test_the_network_is_cut(wire: Wire) -> None:

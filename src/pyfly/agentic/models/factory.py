@@ -45,7 +45,11 @@ from typing import Any, cast
 from pydantic_ai.models import Model
 from pydantic_ai.profiles import DEFAULT_PROFILE, ModelProfile, merge_profile
 
-from pyfly.agentic._credential_address import admitted_address, require_plain_parts
+from pyfly.agentic._credential_address import (
+    admitted_address,
+    openai_key_in_the_environment,
+    require_plain_parts,
+)
 from pyfly.agentic.exceptions import CredentialAddressError
 from pyfly.agentic.model_utils import detect_model_family
 from pyfly.agentic.models.claude import (
@@ -483,7 +487,7 @@ def _openai_provider(spec: ModelSpec, secret: str | None) -> Any:
 
     from pydantic_ai.providers.openai import OpenAIProvider
 
-    if spec.base_url and secret is None:
+    if spec.base_url and secret is None and not openai_key_in_the_environment():
         secret = "unused"  # A keyless endpoint; the client still needs a value.
     return OpenAIProvider(base_url=spec.base_url, api_key=secret)
 

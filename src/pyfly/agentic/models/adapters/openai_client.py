@@ -19,6 +19,7 @@ from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 
+from pyfly.agentic._credential_address import openai_key_in_the_environment
 from pyfly.agentic.models.spec import ModelClientPolicy, ModelSpec
 from pyfly.client.ports.outbound import StreamingHttpClientPort
 
@@ -180,7 +181,7 @@ def build_openai_model(
         base_url = base_url or os.getenv("OLLAMA_BASE_URL")
         secret = secret or os.getenv("OLLAMA_API_KEY") or "api-key-not-set"
         provider_class = _OwnedOllamaProvider
-    elif base_url and secret is None:
+    elif base_url and secret is None and not openai_key_in_the_environment():
         secret = "unused"  # A keyless endpoint; the client still needs a value.
     kwargs: dict[str, Any] = {
         "base_url": base_url,

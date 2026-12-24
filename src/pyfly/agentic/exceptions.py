@@ -216,7 +216,11 @@ class RateLimitError(QuotaError):
 
 
 class CredentialAddressError(AgenticError):
-    """A provider's credential would reach an address that the source of the credential did not choose."""
+    """A provider's credential would reach an address that the source of the credential did not choose.
+
+    Embedders and vector stores raise it. For a model, ``ModelFactory`` raises ``ModelBuildError`` with the same
+    message.
+    """
 
 
 # -- Embeddings --------------------------------------------------------

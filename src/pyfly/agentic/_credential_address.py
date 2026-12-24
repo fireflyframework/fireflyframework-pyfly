@@ -171,7 +171,7 @@ def require_plain_parts(name: str, **parts: str | None) -> None:
     """Refuse a setting that an SDK pastes into an address and that could turn it into another one.
 
     A region is part of a host name, and a project, a deployment or an API version part of a path or a query: an SDK
-    does not check them, so ``evil.example/#`` as a region would send the request, and its credential, elsewhere.
+    does not check them, so punctuation in one of them could end that part early and name another address.
 
     Raises:
         CredentialAddressError: a part holds more than its own kind of name.
@@ -197,6 +197,15 @@ _ALLOWED: Mapping[str, str] = {
     "api_version": "letters, digits, hyphens, dots and underscores",
     "model": "names of letters, digits and . _ : @ - separated by single slashes",
 }
+
+
+def openai_key_in_the_environment() -> bool:
+    """Whether the OpenAI SDK finds a key by itself.
+
+    It then has to, when a caller's address only repeats the environment's: the rule admits that address with the
+    environment's key, and a placeholder would replace it.
+    """
+    return any(os.getenv(variable) for variable in _OPENAI.keys)
 
 
 def _chosen_by_the_environment(address: str, source: _Source | None) -> bool:
