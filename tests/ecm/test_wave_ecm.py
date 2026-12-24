@@ -57,9 +57,12 @@ class TestStorageProviderSelection:
 
 
 class TestESignatureProviderSelection:
-    def test_default_is_noop(self):
-        adapter = EcmAutoConfiguration().esignature_adapter(Config({}))
-        assert isinstance(adapter, NoOpESignatureAdapter)
+    def test_there_is_no_default(self):
+        assert EcmAutoConfiguration().esignature_adapter(Config({})) is None
+
+    def test_noop_is_given_by_its_name(self):
+        cfg = Config({"pyfly": {"ecm": {"esignature": {"provider": "noop"}}}})
+        assert isinstance(EcmAutoConfiguration().esignature_adapter(cfg), NoOpESignatureAdapter)
 
     def test_docusign_provider(self):
         cfg = Config(
@@ -156,7 +159,7 @@ class TestDeleteHonorsStorageResult:
 class TestEcmContextWiring:
     @pytest.mark.asyncio
     async def test_context_resolves_ecm_services(self):
-        ctx = ApplicationContext(Config({"pyfly": {"ecm": {"enabled": "true"}}}))
+        ctx = ApplicationContext(Config({"pyfly": {"ecm": {"enabled": "true", "esignature": {"provider": "noop"}}}}))
         await ctx.start()
         try:
             doc_svc = ctx.get_bean(DocumentService)

@@ -80,7 +80,7 @@ pyfly:
         account-url: https://acct.blob.core.windows.net
         key-prefix: documents/
     esignature:
-      provider: docusign      # noop (default) | docusign | adobe | logalty
+      provider: docusign      # docusign | adobe | logalty | noop (development); no default
       docusign:
         base-url: https://demo.docusign.net/restapi
         account-id: ...
@@ -106,12 +106,17 @@ pyfly:
 
 | Value | Adapter |
 |-------|---------|
-| `noop` (default) | `NoOpESignatureAdapter`: for development. It marks every envelope as signed and sends nothing; when nobody chose it, a warning at the start says so |
+| not set (default) | None. An application that injects `ESignatureService` or `ESignatureAdapter` does not start, and the error names this key; one that only stores documents does |
+| `noop` | `NoOpESignatureAdapter`: for development. It marks every envelope as signed and asks nobody to sign it |
 | `docusign` | `DocuSignESignatureAdapter` (`docusign.base-url`, `.account-id`, `.access-token`) |
 | `adobe` | `AdobeSignESignatureAdapter` (`adobe.api-base`, `.access-token`) |
 | `logalty` | `LogaltyESignatureAdapter` (`logalty.api-base`, `.api-key`) |
 
 A name that is not in these tables stops the start (see [Provider Names](configuration.md#provider-names)).
+
+**Upgrading to 26.12.01.** `noop` used to be the default, so an application that forgot the key got envelopes marked
+as signed that nobody had been asked to sign. Name your provider, or write `noop` where the stand-in is what you want,
+such as in a development profile.
 
 Metadata and folder repositories default to the in-memory implementations
 (`InMemoryMetadataStorage` / `InMemoryFolderRepository`).

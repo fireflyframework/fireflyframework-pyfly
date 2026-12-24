@@ -30,12 +30,16 @@ switch providers purely via YAML, mirroring Spring's ECM starter:
 
 from __future__ import annotations
 
-import logging
 import tempfile
 
 from pyfly.config.auto import unknown_provider
 from pyfly.container.bean import bean
-from pyfly.context.conditions import auto_configuration, conditional_on_missing_bean, conditional_on_property
+from pyfly.container.exceptions import MISSING_BEAN_HINT
+from pyfly.context.conditions import (
+    auto_configuration,
+    conditional_on_missing_bean,
+    conditional_on_property,
+)
 from pyfly.core.config import Config
 from pyfly.ecm.adapters.local_filesystem import LocalFilesystemStorageAdapter
 from pyfly.ecm.adapters.noop_esignature import NoOpESignatureAdapter
@@ -48,7 +52,15 @@ from pyfly.ecm.ports import (
 )
 from pyfly.ecm.services import DocumentService, ESignatureService
 
-_logger = logging.getLogger(__name__)
+_ESIGNATURE_PROVIDER = "pyfly.ecm.esignature.provider"
+
+for _type in (ESignatureAdapter, ESignatureService):
+    setattr(
+        _type,
+        MISSING_BEAN_HINT,
+        f"Set {_ESIGNATURE_PROVIDER} to docusign, adobe or logalty, or to noop for a development stand-in that marks "
+        "every envelope as signed and asks nobody",
+    )
 
 
 @auto_configuration
@@ -112,11 +124,15 @@ class EcmAutoConfiguration:
 
     @bean
     @conditional_on_missing_bean(ESignatureAdapter)
-    def esignature_adapter(self, config: Config) -> ESignatureAdapter:
-        """Select the e-signature adapter from ``pyfly.ecm.esignature.provider`` (audit #120)."""
-        key = "pyfly.ecm.esignature.provider"
-        chosen = config.get(key)
-        provider = str(chosen or "noop").lower()
+    def esignature_adapter(self, config: Config) -> ESignatureAdapter | None:
+        """Select the e-signature adapter from ``pyfly.ecm.esignature.provider`` (audit #120).
+
+        There is no adapter without it: the stand-in marks envelopes as signed that nobody was asked to sign, so
+        an application gets it only by its name. A bean that needs one then fails the start (see the hint above)."""
+        chosen = config.get(_ESIGNATURE_PROVIDER)
+        if chosen is None:
+            return None
+        provider = str(chosen).strip().lower()
 
         if provider == "docusign":
             from pyfly.ecm.adapters.docusign import DocuSignESignatureAdapter
@@ -144,11 +160,9 @@ class EcmAutoConfiguration:
             )
 
         if provider != "noop":
-            raise unknown_provider(key, provider, "noop", "docusign", "adobe", "logalty")
-        if not chosen:
-            _logger.warning("%s is not set: every envelope is marked as signed and nothing is sent to anyone", key)
+            raise unknown_provider(_ESIGNATURE_PROVIDER, provider, "noop", "docusign", "adobe", "logalty")
         return NoOpESignatureAdapter()
 
     @bean
-    def esignature_service(self, adapter: ESignatureAdapter) -> ESignatureService:
-        return ESignatureService(adapter=adapter)
+    def esignature_service(self, adapter: ESignatureAdapter | None = None) -> ESignatureService | None:
+        return None if adapter is None else ESignatureService(adapter=adapter)
