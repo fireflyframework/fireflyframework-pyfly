@@ -9,8 +9,7 @@ state to the SDK, or a refusal that says what the specification is missing.
 
 * The specification's credential goes to its ``base_url``, or to the provider's own address.
 * The environment's credential goes to the environment's address, or to the provider's own address. It never
-  goes to the ``base_url`` of a specification. OpenRouter is the one documented exception: a
-  ``base_url`` of that provider receives ``OPENROUTER_API_KEY``.
+  goes to the ``base_url`` of a specification.
 """
 
 from __future__ import annotations
@@ -42,7 +41,7 @@ _OPENAI = _Source("https://api.openai.com/v1", True, ("OPENAI_BASE_URL",), ("OPE
 _AZURE = _Source(
     None, False, ("AZURE_OPENAI_ENDPOINT",), ("AZURE_OPENAI_API_KEY", "AZURE_OPENAI_AD_TOKEN"), keyless=True
 )
-_OPENROUTER = _Source(keyless=True)  # Its key goes to a base_url by contract, so no key is listed.
+_OPENROUTER = _Source(keys=("OPENROUTER_API_KEY",))
 #: A vendor without an entry of its own, served by an OpenAI class: its client reads the OpenAI variables.
 _COMPATIBLE = _Source(None, False, (), _OPENAI.keys, keyless=True)
 

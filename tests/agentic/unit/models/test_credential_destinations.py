@@ -212,11 +212,7 @@ async def test_an_explicit_credential_is_alone_and_reaches_only_its_own_address(
 async def test_a_key_of_the_environment_never_reaches_the_address_of_a_specification(
     wire: Wire, monkeypatch: pytest.MonkeyPatch, provider: str, policy: ModelClientPolicy | None
 ) -> None:
-    # The one documented exception: OpenRouter's own key goes to the base_url of an OpenRouter specification.
-    monkeypatch.setenv("OPENROUTER_API_KEY", "router-key")
     names = sorted(name for package in PROVIDERS[provider][1] for name in variables(package))
-    if provider == "openrouter":
-        names.remove("OPENROUTER_API_KEY")
     for chosen in (*[[name] for name in names], names):
         wire.requests.clear()
         with monkeypatch.context() as ambient:

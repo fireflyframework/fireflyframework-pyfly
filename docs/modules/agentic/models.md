@@ -170,7 +170,7 @@ the specification and the environment, and the factory never mixes them:
 Anything else fails with `ModelBuildError` before a client exists:
 
 - **`base_url` alone, while the environment holds a key for that client** (`OPENAI_API_KEY`,
-  `OLLAMA_API_KEY`, `AZURE_OPENAI_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`). Say which credential
+  `OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `AZURE_OPENAI_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`). Say which credential
   belongs to the address: `Credential.api_key(os.environ["OPENAI_API_KEY"])`, or any text for an
   endpoint without authentication. Anthropic, Google, and Mistral always need the credential.
 - **`credential` alone, for a provider without an endpoint of its own**: Azure, Ollama,
@@ -188,14 +188,12 @@ Some values are not credentials and keep their usual behavior:
   endpoint. Its secret does not travel. Region and profile settings keep their AWS meaning.
 - Other headers of those two variables, `OPENAI_ORG_ID`, and `OPENAI_PROJECT_ID` are sent with
   every request, whatever its credential.
-- OpenRouter is the one exception to the rule: `base_url` on that provider receives
-  `OPENROUTER_API_KEY` when the specification has no credential. Do not let people you do not
-  trust edit those specifications.
 
 The clients never follow a redirect to another address.
 
 > **Upgrading.** Earlier releases let the environment redirect or replace an explicit credential,
-> and sent `OPENAI_API_KEY` to the `base_url` of any OpenAI-compatible specification. If a build
+> and sent `OPENAI_API_KEY`, or `OPENROUTER_API_KEY` for OpenRouter, to the `base_url` of any
+> specification of those providers. If a build
 > now fails, state both parts on the specification: `base_url` for a gateway or an Azure resource
 > that was configured with a variable, and `credential` for an endpoint that used the key of the
 > environment.
@@ -307,8 +305,8 @@ require a `CredentialResolver`, as shown in [Build](#build). Missing OpenRouter
 credentials fail rather than falling back to `OPENAI_API_KEY`.
 
 The factory defaults to `OpenRouterModel` and `https://openrouter.ai/api/v1`.
-Set `ModelSpec.base_url` to your intended OpenRouter-compatible endpoint when needed;
-it receives the selected OpenRouter credential. `OPENAI_BASE_URL` does not redirect
+For another OpenRouter-compatible endpoint, set `ModelSpec.base_url` together with the
+credential that belongs to it: `OPENROUTER_API_KEY` is not sent to a `base_url`. `OPENAI_BASE_URL` does not redirect
 OpenRouter requests. `ModelClientPolicy` supports the same retry, timeout, borrowed
 HTTP port, and cleanup behavior described in [Native DI transport and SDK policy](#native-di-transport-and-sdk-policy).
 This policy is applied through `ModelFactory`, not by constructing an agent from a string.
