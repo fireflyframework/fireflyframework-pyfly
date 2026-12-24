@@ -1126,6 +1126,7 @@ Every key can be overridden in your config file or via environment variables.
 
 | Key | Default | Description |
 |---|---|---|
+| `pyfly.context.fail-on-scan-error` | `false` | Fail when a module of a scanned package cannot be imported. By default its beans are left out, with the warning `module_not_scanned`. |
 | `pyfly.context.allow-unresolvable-beans` | `false` | Start without the singletons that cannot be built, with a warning for each, instead of failing. |
 
 ### Profiles Defaults
