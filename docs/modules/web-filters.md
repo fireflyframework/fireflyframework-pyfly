@@ -13,6 +13,7 @@ overhead and enabling centralized ordering and URL-pattern matching.
 2. [WebFilter Protocol](#webfilter-protocol)
 3. [OncePerRequestFilter Base Class](#onceperrequestfilter-base-class)
 4. [Built-in Filters](#built-in-filters)
+   - [CorrelationFilter](#correlationfilter)
    - [TransactionIdFilter](#transactionidfilter)
    - [RequestLoggingFilter](#requestloggingfilter)
    - [SecurityHeadersFilter](#securityheadersfilter)
@@ -140,6 +141,28 @@ character, `[seq]` matches character sets.
 ---
 
 ## Built-in Filters
+
+### CorrelationFilter
+
+Stores `X-Correlation-Id`, `X-Request-Id`, `X-Tenant-Id`, `traceparent` and `tracestate` on `request.state` and in
+context variables (`pyfly.observability.get_tenant_id()` and the others), and echoes them in the response. It makes
+up the first two when they are absent.
+
+**The tenant is a claim, not a fact.** Any client can send `X-Tenant-Id`, and nothing checks it: use it to label
+logs, and take the tenant that decides what a caller may see from their credentials. An application that never wants
+the header ignores it:
+
+```yaml
+pyfly:
+  web:
+    correlation:
+      accept-tenant-header: false   # default: true
+```
+
+It is then neither read nor echoed, and `get_tenant_id()` gives `None` unless the application sets the tenant itself
+with `set_tenant_id()`.
+
+**Source:** `src/pyfly/web/adapters/starlette/filters/correlation_filter.py`
 
 ### TransactionIdFilter
 

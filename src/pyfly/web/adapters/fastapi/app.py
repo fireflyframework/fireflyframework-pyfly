@@ -179,7 +179,7 @@ def create_app(
     ).lower() in ("true", "1", "yes")
     filters: list[WebFilter] = [
         RequestContextFilter(),
-        CorrelationFilter(),
+        CorrelationFilter.from_context(context),
         TracingFilter.from_context(context),
         TransactionIdFilter(),
     ]
