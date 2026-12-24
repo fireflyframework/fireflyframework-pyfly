@@ -36,6 +36,7 @@ from botocore.httpsession import URLLib3Session
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
+from qdrant_client.async_qdrant_remote import AsyncQdrantRemote
 from requests.adapters import HTTPAdapter
 
 import pyfly.agentic
@@ -138,13 +139,7 @@ async def pinecone(cls: Any, key: str | None, address: str | None) -> Any:
 
 
 async def qdrant(cls: Any, key: str | None, address: str | None) -> Any:
-    from qdrant_client import async_qdrant_remote
-
-    # The client also asks for the server's version in a thread that can outlive the test.
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(async_qdrant_remote.AsyncQdrantRemote, "_check_compatibility", lambda *_, **__: None)
-        store = cls(api_key=key, **({"url": address} if address else {}))
-    return await store.initialise()
+    return await cls(api_key=key, **({"url": address} if address else {})).initialise()
 
 
 #: module -> the client it builds from a key. The models have their own table, PROVIDERS.
@@ -316,6 +311,8 @@ def wire(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Wire]:
     monkeypatch.setattr(HTTPAdapter, "send", requests_send)
     monkeypatch.setattr(aiohttp.ClientSession, "_request", aiohttp_request)
     monkeypatch.setattr(URLLib3Session, "send", boto_send)
+    # Qdrant also asks for the server's version in a thread, which would write in the record of a later test.
+    monkeypatch.setattr(AsyncQdrantRemote, "_check_compatibility", lambda *_, **__: None)
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
     monkeypatch.setattr(socket.socket, "connect", refuse)
     swept = [packages for _, packages, _ in PROVIDERS.values()] + [case.packages for case in CASES.values()]
