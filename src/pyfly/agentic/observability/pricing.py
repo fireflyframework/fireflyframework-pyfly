@@ -16,7 +16,7 @@ from typing import Literal, get_args
 from genai_prices import data_snapshot, types
 
 from pyfly import __version__
-from pyfly.agentic.observability.cost_resolvers import FRAMEWORK_PRICE_TABLE
+from pyfly.agentic.observability.cost_resolvers import framework_price_row
 
 
 @dataclass(frozen=True)
@@ -158,21 +158,21 @@ def quote_model_price(
         return None
     try:
         if provider == "anthropic" and not price_context:
-            reference = model.lower()
-            for prefix, rate in FRAMEWORK_PRICE_TABLE.items():
-                if reference == prefix or reference.startswith((prefix + "-", prefix + "@")):
-                    values = rate.input_per_million, rate.output_per_million
-                    if any(isinstance(value, bool) or not isinstance(value, (int, float, Decimal)) for value in values):
-                        return None
-                    return _quote(
-                        provider,
-                        prefix,
-                        Decimal(str(values[0])),
-                        Decimal(str(values[1])),
-                        "framework_table",
-                        __version__,
-                        instant,
-                    )
+            match = framework_price_row(model.lower())
+            if match is not None:
+                model_id, rate = match
+                values = rate.input_per_million, rate.output_per_million
+                if any(isinstance(value, bool) or not isinstance(value, (int, float, Decimal)) for value in values):
+                    return None
+                return _quote(
+                    provider,
+                    model_id,
+                    Decimal(str(values[0])),
+                    Decimal(str(values[1])),
+                    "framework_table",
+                    __version__,
+                    instant,
+                )
         data = data_snapshot.get_snapshot()
         resolved_provider, resolved_model = data.find_provider_model(model, None, provider, None)
         if resolved_provider.id != provider or not any(resolved_model is item for item in resolved_provider.models):

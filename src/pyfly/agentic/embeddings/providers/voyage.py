@@ -10,6 +10,7 @@ try:
 except ImportError:
     voyageai = None  # type: ignore[assignment]
 
+from pyfly.agentic._credential_address import admitted_address
 from pyfly.agentic.embeddings.base import BaseEmbedder
 from pyfly.agentic.exceptions import EmbeddingProviderError
 
@@ -37,7 +38,8 @@ class VoyageEmbedder(BaseEmbedder):
             raise ImportError(
                 "The 'voyageai' package is required for VoyageEmbedder. Install it with: pip install voyageai"
             )
-        self._client = voyageai.AsyncClient(api_key=api_key)
+        address = admitted_address("voyage", "voyage", secret=api_key, base_url=None, name=type(self).__name__)
+        self._client = voyageai.AsyncClient(api_key=api_key, base_url=address)
 
     async def _embed_batch(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
         """Embed a single batch of texts via the Voyage AI API."""

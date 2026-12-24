@@ -424,7 +424,7 @@ class TestBedrockSettings:
         assert profile["bedrock_supports_tool_choice"] is True
         assert profile["bedrock_supports_prompt_caching"] is True
         assert profile["supports_thinking"] is True
-        assert profile["json_schema_transformer"] is BedrockJsonSchemaTransformer
+        assert issubclass(profile["json_schema_transformer"], BedrockJsonSchemaTransformer)
 
     async def test_the_sdk_sends_the_translated_thinking_on_bedrock(self) -> None:
         """Through pydantic-ai's own translation: what reaches ``additionalModelRequestFields``."""
@@ -445,7 +445,8 @@ class TestBedrockSettings:
                 {"thinking": {"type": "enabled", "budget_tokens": 2048}},
             ),
         ]:
-            spec = _bedrock_spec(model_id, settings={"thinkingBudgetTokens": budget, "temperature": 0.2})
+            settings = {"thinkingBudgetTokens": budget, "temperature": 0.2, "maxTokens": 8192}
+            spec = _bedrock_spec(model_id, settings=settings)
             model = await ModelFactory().build(spec)
             with Stubber(model.client) as stubber:  # type: ignore[attr-defined]
                 stubber.add_response(
@@ -460,7 +461,7 @@ class TestBedrockSettings:
                         "modelId": model_id,
                         "messages": [{"role": "user", "content": [{"text": "Hello"}]}],
                         "system": [],
-                        "inferenceConfig": {},
+                        "inferenceConfig": {"maxTokens": 8192},
                         "additionalModelRequestFields": fields,
                     },
                 )

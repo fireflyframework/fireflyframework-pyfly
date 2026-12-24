@@ -39,11 +39,18 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from pydantic_ai.models import Model
 from pydantic_ai.profiles import DEFAULT_PROFILE, ModelProfile, merge_profile
 
+from pyfly.agentic._credential_address import (
+    admitted_address,
+    openai_key_in_the_environment,
+    require_plain_parts,
+)
+from pyfly.agentic.exceptions import CredentialAddressError
 from pyfly.agentic.model_utils import detect_model_family
 from pyfly.agentic.models.claude import (
     bedrock_claude_profile,
@@ -273,6 +280,7 @@ def model_settings_for(spec: ModelSpec) -> dict[str, Any]:
     native_thinking = out.get("anthropic_thinking")
     if spec.provider == "bedrock":
         native_thinking = (out.get("bedrock_additional_model_requests_fields") or {}).get("thinking")
+        out.pop("max_retries", None)  # already applied to the client: see _bedrock_client
     if isinstance(native_thinking, Mapping) and native_thinking.get("type") in {"enabled", "adaptive"}:
         for key in _SAMPLING_KEYS:
             out.pop(key, None)
@@ -439,11 +447,19 @@ def _profile_kwargs(profile: ModelProfile | None) -> dict[str, Any]:
     return {"profile": profile} if profile is not None else {}
 
 
-def _anthropic(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) -> Model:
+def _anthropic(
+    spec: ModelSpec, secret: str | None, profile: ModelProfile | None, policy: ModelClientPolicy | None = None
+) -> Model:
     from pydantic_ai.models.anthropic import AnthropicModel
     from pydantic_ai.providers.anthropic import AnthropicProvider
 
-    return AnthropicModel(spec.model, provider=AnthropicProvider(api_key=secret), **_profile_kwargs(profile))
+    provider = AnthropicProvider(api_key=secret, base_url=spec.base_url)
+    if policy is not None:
+        # The provider keeps the HTTP client it owns, and closes it; only the SDK's own limits change.
+        provider.client.max_retries = policy.max_retries
+        if policy.timeout is not None:
+            provider.client.timeout = policy.timeout
+    return AnthropicModel(spec.model, provider=provider, **_profile_kwargs(profile))
 
 
 def _openai_provider(spec: ModelSpec, secret: str | None) -> Any:
@@ -471,9 +487,8 @@ def _openai_provider(spec: ModelSpec, secret: str | None) -> Any:
 
     from pydantic_ai.providers.openai import OpenAIProvider
 
-    # Empty environment values should also permit keyless compatible endpoints.
-    if spec.base_url and secret is None and not (os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI_ADMIN_KEY")):
-        secret = "unused"
+    if spec.base_url and secret is None and not openai_key_in_the_environment():
+        secret = "unused"  # A keyless endpoint; the client still needs a value.
     return OpenAIProvider(base_url=spec.base_url, api_key=secret)
 
 
@@ -498,7 +513,9 @@ def _openrouter(spec: ModelSpec, secret: str | None, profile: ModelProfile | Non
     return OpenRouterModel(spec.model, provider=_openai_provider(spec, secret), **_profile_kwargs(profile))
 
 
-def _bedrock(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) -> Model:
+def _bedrock(
+    spec: ModelSpec, secret: str | None, profile: ModelProfile | None, policy: ModelClientPolicy | None = None
+) -> Model:
     from pydantic_ai.models.bedrock import BedrockConverseModel
     from pydantic_ai.providers.bedrock import BedrockProvider
 
@@ -511,13 +528,47 @@ def _bedrock(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) 
             "A Bedrock credential is carried as 'accessKeyId:secretAccessKey'. This one does not have that shape, "
             "so it cannot be split into the two values the SDK needs."
         )
-    return BedrockConverseModel(
-        spec.model,
-        provider=BedrockProvider(
-            region_name=spec.region, aws_access_key_id=access_key or None, aws_secret_access_key=secret_key or None
-        ),
-        **_profile_kwargs(profile),
-    )
+    retries = policy.max_retries if policy is not None else spec.settings.get("max_retries")
+    if secret is None and policy is None and retries is None:
+        provider = BedrockProvider(region_name=spec.region, base_url=spec.base_url)
+    else:
+        key_pair = (access_key, secret_key) if secret is not None else None
+        timeout = policy.timeout if policy is not None else None
+        provider = BedrockProvider(bedrock_client=_bedrock_client(spec, key_pair, retries, timeout))
+    return BedrockConverseModel(spec.model, provider=provider, **_profile_kwargs(profile))
+
+
+def _bedrock_client(
+    spec: ModelSpec, key_pair: tuple[str, str] | None, retries: int | None, timeout: float | None
+) -> Any:
+    """A client that signs with an explicit key pair only, and makes the attempts the caller asked for.
+
+    The SDK's provider prefers ``AWS_BEARER_TOKEN_BEDROCK`` over a key pair it was given, and so does botocore
+    unless the signature version is stated. Attempts are fixed when the client is built: the Converse adapter
+    has no per-request setting for them. An endpoint configured on the machine belongs to the machine's
+    credentials, so a key pair goes to ``base_url`` or to AWS.
+    """
+    import boto3  # type: ignore[import-untyped]
+    from botocore.config import Config  # type: ignore[import-untyped]
+    from botocore.exceptions import NoRegionError  # type: ignore[import-untyped]
+
+    config: dict[str, Any] = {
+        "read_timeout": timeout or float(os.getenv("AWS_READ_TIMEOUT", "300")),
+        "connect_timeout": float(os.getenv("AWS_CONNECT_TIMEOUT", "60")),
+    }
+    if retries is not None:
+        config["retries"] = {"total_max_attempts": retries + 1}
+    keys: dict[str, str] = {}
+    if key_pair is not None:
+        config["signature_version"] = "v4"
+        config["ignore_configured_endpoint_urls"] = True
+        keys = {"aws_access_key_id": key_pair[0], "aws_secret_access_key": key_pair[1]}
+    try:
+        return boto3.Session(region_name=spec.region, **keys).client(
+            "bedrock-runtime", endpoint_url=spec.base_url, config=Config(**config)
+        )
+    except NoRegionError as exc:
+        raise ModelBuildError("Bedrock needs a region; set region on the specification or AWS_DEFAULT_REGION.") from exc
 
 
 def _google(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) -> Model:
@@ -531,7 +582,7 @@ def _google(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) -
             raise ModelBuildError("Vertex AI needs a project id; the spec is missing one.")
         provider = GoogleCloudProvider(project=spec.project, location=spec.region)
     else:
-        provider = GoogleProvider(api_key=secret or "")
+        provider = GoogleProvider(api_key=secret or "", base_url=spec.base_url)
     return GoogleModel(spec.model, provider=provider, **_profile_kwargs(profile))
 
 
@@ -539,14 +590,13 @@ def _mistral(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) 
     from pydantic_ai.models.mistral import MistralModel
     from pydantic_ai.providers.mistral import MistralProvider
 
-    return MistralModel(spec.model, provider=MistralProvider(api_key=secret or ""), **_profile_kwargs(profile))
+    provider = MistralProvider(api_key=secret or "", base_url=spec.base_url)
+    return MistralModel(spec.model, provider=provider, **_profile_kwargs(profile))
 
 
 Builder = Callable[[ModelSpec, "str | None", "ModelProfile | None"], Model]
 
-#: The class names a spec may ask for, and how to build each. A table rather than a chain of
-#: ``if`` statements, so an unknown class produces a message naming what IS known.
-BUILDERS: Mapping[str, Builder] = {
+_BUILDERS: Mapping[str, Builder] = {
     "AnthropicModel": _anthropic,
     "OpenAIChatModel": _openai_chat,
     "OpenAIResponsesModel": _openai_responses,
@@ -578,6 +628,57 @@ DEFAULT_CLASS_BY_PROVIDER: Mapping[str, str] = {
 }
 
 
+#: SDKs that take the policy's attempts and deadline, and never a borrowed HTTP port.
+_POLICY_BUILDERS = {"AnthropicModel": _anthropic, "BedrockConverseModel": _bedrock}
+
+
+#: The SDK client behind each class, for the rule that decides where its credential may travel.
+_CLIENT_BY_CLASS: Mapping[str, str] = {
+    "AnthropicModel": "anthropic",
+    "OpenAIChatModel": "openai",
+    "OpenAIResponsesModel": "openai",
+    "OpenRouterModel": "openai",
+    "BedrockConverseModel": "bedrock",
+    "GoogleModel": "google",
+    "MistralModel": "mistral",
+}
+
+
+def _admitted(spec: ModelSpec, secret: str | None, class_name: str) -> tuple[ModelSpec, str | None]:
+    """The spec with the address its credential may travel to, and the credential, or a refusal."""
+    name = f"{spec.provider}:{spec.model}"
+    if secret is None and spec.credential.kind != "none":
+        secret = ""  # The specification carries a credential, so nothing came back for it.
+    if spec.provider == "openrouter" and secret is None and not os.getenv("OPENROUTER_API_KEY"):
+        raise ModelBuildError("OpenRouter requires a credential or OPENROUTER_API_KEY")
+    try:
+        if spec.provider in {"google", "google-vertex", "azure", "azure-chat", "azure-responses"}:
+            require_plain_parts(name, model=spec.model, project=spec.project, api_version=spec.api_version)
+        if spec.provider in {"google-vertex", "bedrock"}:
+            require_plain_parts(name, region=spec.region)
+        address = admitted_address(
+            _CLIENT_BY_CLASS[class_name], spec.provider, secret=secret, base_url=spec.base_url, name=name
+        )
+    except CredentialAddressError as refusal:
+        raise ModelBuildError(str(refusal)) from None
+    if spec.provider == "openrouter":
+        secret = secret or os.environ["OPENROUTER_API_KEY"]
+    return replace(spec, base_url=address), secret
+
+
+def _admitting(class_name: str, build: Builder) -> Builder:
+    def build_admitted(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) -> Model:
+        return build(*_admitted(spec, secret, class_name), profile)
+
+    return build_admitted
+
+
+#: The class names a spec may ask for, and how to build each. A table rather than a chain of
+#: ``if`` statements, so an unknown class produces a message naming what IS known. Each builder
+#: decides first where the credential may travel.
+BUILDERS: Mapping[str, Builder] = {name: _admitting(name, build) for name, build in _BUILDERS.items()}
+
+
 class ModelFactory:
     """Builds pydantic-ai models from :class:`ModelSpec` descriptions.
 
@@ -600,10 +701,6 @@ class ModelFactory:
 
     def build_with_secret(self, spec: ModelSpec, secret: str | None) -> Model:
         """Construct the model with an already-resolved secret (or ``None``)."""
-        if spec.provider == "openrouter":
-            secret = secret or os.getenv("OPENROUTER_API_KEY")
-            if not secret:
-                raise ModelBuildError("OpenRouter requires a credential or OPENROUTER_API_KEY")
         class_name = spec.model_class or DEFAULT_CLASS_BY_PROVIDER.get(spec.provider)
         if spec.provider == "openrouter" and class_name not in {
             "OpenRouterModel",
@@ -630,19 +727,38 @@ class ModelFactory:
                 f"The spec asks for {class_name!r}, which this factory cannot build. Known classes: "
                 f"{', '.join(sorted(BUILDERS))}."
             )
-        if self._client_policy is not None:
-            if class_name not in {"OpenAIChatModel", "OpenAIResponsesModel", "OpenRouterModel"} or spec.provider in {
-                "azure",
-                "azure-chat",
-                "azure-responses",
-            }:
-                raise ModelBuildError("Model client policy currently supports OpenAI-compatible Chat/Responses only")
-            if spec.provider == "ollama" and not (spec.base_url or os.getenv("OLLAMA_BASE_URL")):
-                raise ModelBuildError("Ollama client policy requires base_url or OLLAMA_BASE_URL")
-            from pyfly.agentic.models.adapters.openai_client import build_openai_model
+        policy = self._client_policy
+        if policy is not None:
+            self._require_policy_support(spec, class_name, policy)
+        profile = profile_for(spec)
+        if policy is None:
+            return builder(spec, secret, profile)
+        spec, secret = _admitted(spec, secret, class_name)
+        if class_name in _POLICY_BUILDERS:
+            return _POLICY_BUILDERS[class_name](spec, secret, profile, policy)
+        from pyfly.agentic.models.adapters.openai_client import build_openai_model
 
-            return build_openai_model(spec, secret, profile_for(spec), class_name, self._client_policy)
-        return builder(spec, secret, profile_for(spec))
+        return build_openai_model(spec, secret, profile, class_name, policy)
+
+    @staticmethod
+    def _require_policy_support(spec: ModelSpec, class_name: str, policy: ModelClientPolicy) -> None:
+        if class_name in _POLICY_BUILDERS:
+            if policy.http_client is not None:
+                raise ModelBuildError(
+                    f"The model client policy cannot lend an HTTP port to {class_name}, whose SDK owns its "
+                    "transport. Leave http_client out of the policy for this provider."
+                )
+            return
+        if class_name not in {"OpenAIChatModel", "OpenAIResponsesModel", "OpenRouterModel"} or spec.provider in {
+            "azure",
+            "azure-chat",
+            "azure-responses",
+        }:
+            raise ModelBuildError(
+                "The model client policy supports Anthropic, Bedrock and OpenAI-compatible Chat/Responses only"
+            )
+        if spec.provider == "ollama" and not (spec.base_url or os.getenv("OLLAMA_BASE_URL")):
+            raise ModelBuildError("Ollama client policy requires base_url or OLLAMA_BASE_URL")
 
     def settings_for(self, spec: ModelSpec) -> dict[str, Any]:
         """:func:`model_settings_for`, as a method for callers holding a factory."""

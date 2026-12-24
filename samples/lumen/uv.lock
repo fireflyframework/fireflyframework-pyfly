@@ -772,7 +772,7 @@ requires-dist = [
     { name = "datasets", marker = "extra == 'agentic-evaluation'", specifier = ">=5.0.1" },
     { name = "extract-msg", marker = "extra == 'agentic-binary'", specifier = ">=0.56.1" },
     { name = "fastapi", marker = "extra == 'fastapi'", specifier = ">=0.158.0" },
-    { name = "genai-prices", marker = "extra == 'agentic'", specifier = ">=0.1.13,<0.2" },
+    { name = "genai-prices", marker = "extra == 'agentic'", specifier = ">=0.4.1,<0.5" },
     { name = "gitpython", marker = "extra == 'config-server-git'", specifier = ">=3.2.1" },
     { name = "google-cloud-storage", marker = "extra == 'ecm-gcs'", specifier = ">=3.0,<4" },
     { name = "google-generativeai", marker = "extra == 'agentic-google-embeddings'", specifier = ">=0.8.6" },
@@ -786,7 +786,7 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'idp-keycloak'", specifier = ">=0.28.1" },
     { name = "httpx", marker = "extra == 'oauth2-client'", specifier = ">=0.28.1" },
     { name = "hypercorn", marker = "extra == 'hypercorn'", specifier = ">=0.18.0" },
-    { name = "jinja2", marker = "extra == 'agentic'", specifier = ">=3.1.0" },
+    { name = "jinja2", marker = "extra == 'agentic'", specifier = ">=3.1.6" },
     { name = "jinja2", marker = "extra == 'cli'", specifier = ">=3.1.6" },
     { name = "jinja2", marker = "extra == 'notifications'", specifier = ">=3.1.6" },
     { name = "jinja2", marker = "extra == 'templates'", specifier = ">=3.1.6" },
@@ -821,7 +821,7 @@ requires-dist = [
     { name = "py7zr", marker = "extra == 'agentic-binary'", specifier = ">=1.1.4" },
     { name = "pydantic", specifier = ">=2.14.1" },
     { name = "pydantic", marker = "extra == 'agentic'", specifier = ">=2.14.1,<3" },
-    { name = "pydantic-ai", extras = ["ag-ui", "bedrock", "cohere", "groq", "huggingface", "mistral", "retries", "spec", "temporal", "ui", "xai"], marker = "extra == 'agentic'", specifier = "==2.59.0" },
+    { name = "pydantic-ai", extras = ["ag-ui", "bedrock", "cohere", "groq", "huggingface", "mistral", "retries", "spec", "temporal", "ui", "xai"], marker = "extra == 'agentic'", specifier = "==2.84.0" },
     { name = "pydantic-monty", marker = "extra == 'agentic-script-execution'", specifier = "==0.0.23" },
     { name = "pydantic-settings", marker = "extra == 'agentic'", specifier = ">=2.16.1,<3" },
     { name = "pyfly", extras = ["agentic"], marker = "extra == 'agentic-azure-embeddings'" },
@@ -856,7 +856,7 @@ requires-dist = [
     { name = "pyfly", extras = ["web", "templates", "security"], marker = "extra == 'webapp'" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'security'", specifier = ">=2.15.1" },
     { name = "pyotp", marker = "extra == 'security'", specifier = ">=2.10.0" },
-    { name = "pypdf", marker = "extra == 'agentic-binary'", specifier = ">=6.21.4,<7" },
+    { name = "pypdf", marker = "extra == 'agentic-binary'", specifier = ">=7.4.2,<8" },
     { name = "python-dotenv", marker = "extra == 'agentic'", specifier = ">=1.2.4" },
     { name = "python-multipart", marker = "extra == 'web'", specifier = ">=0.0.32" },
     { name = "pyyaml", specifier = ">=6.0.3" },
@@ -1040,11 +1040,11 @@ wheels = [
 
 [[package]]
 name = "semver"
-version = "3.1.0"
+version = "3.2.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/92/f5/e1dfe8e1d91c54ce212fd93916eb01fd1c590f413be0a0978c39a97aa1bb/semver-3.1.0.tar.gz", hash = "sha256:14bc073439513d7773662a338f4db9829cf16c12b74b9568e2d2689975fbd7fc", size = 304162, upload-time = "2026-09-12T18:38:14.045Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bd/06/bef2db55012e56fc92c0fa9dd29feb5f2af4936a0e171c54d30949ff47ce/semver-3.2.2.tar.gz", hash = "sha256:ac792a1e542488942e6f13c86a5357c32aa2563a7c5f40b05fd5ff6ef6049dc1", size = 294429, upload-time = "2026-12-16T14:05:55.538Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/be/02/bce7a1d70e9d0f6ea8623c16386138c251b5855af6cd3a11433d3fba4e66/semver-3.1.0-py3-none-any.whl", hash = "sha256:6e4998f8b4762acdfea85f9bfd5b4032e0bb50038dc04bf82011b42d5d1145c5", size = 18783, upload-time = "2026-09-12T18:38:12.457Z" },
+    { url = "https://files.pythonhosted.org/packages/6c/35/c8d60280dd7da801808b151cb31ed01a5058f835582ea097dedc51ef92c2/semver-3.2.2-py3-none-any.whl", hash = "sha256:7ae23e812c4c274ddc842d5a4283b24d0da11418c2957ffb0c29220c4c36012c", size = 20355, upload-time = "2026-12-16T14:05:54.107Z" },
 ]
 
 [[package]]

@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -206,17 +207,22 @@ class PriceRow:
         )
 
 
-#: Framework-owned price rows, keyed by the model-id PREFIX (a dated snapshot, a
-#: Vertex ``@version`` suffix and a Bedrock ``anthropic.`` prefix all resolve to the same row).
-#: Anthropic first-party rates at the date of this release. A row is deleted the day
-#: genai-prices prices the id, so the community table stays the source of record; until then
-#: a Claude 5 call resolved to ``None`` — WARNING + ``cost_unknown`` on every call, and a host
-#: in strict mode could not run the current generation at all.
-FRAMEWORK_PRICE_TABLE: dict[str, PriceRow] = {
-    "claude-opus-5": PriceRow(5.00, 25.00),
-    "claude-sonnet-5": PriceRow(2.00, 10.00),
-    "claude-fable-5": PriceRow(10.00, 50.00),
-}
+#: Price rows for models genai-prices does not know, keyed by the bare model id. It is empty while the catalogue
+#: covers every model the framework supports: a row here wins over the catalogue, so one that outlives its need
+#: reports an old price. A host can add a row for a model that is not published yet.
+FRAMEWORK_PRICE_TABLE: dict[str, PriceRow] = {}
+
+#: What may follow a model id and still name the same model: a snapshot date, a Bedrock or a Vertex version. A
+#: further version number (``claude-opus-5-5`` after ``claude-opus-5``) is another model with its own price.
+_SAME_MODEL = re.compile(r"(-\d{8})?(-v\d+(:\d+)?)?(@.+)?")
+
+
+def framework_price_row(ref: str) -> tuple[str, PriceRow] | None:
+    """The row, and its id, that prices the bare model reference *ref*."""
+    for model_id, row in FRAMEWORK_PRICE_TABLE.items():
+        if ref.startswith(model_id) and _SAME_MODEL.fullmatch(ref, len(model_id)):
+            return model_id, row
+    return None
 
 
 def _bare_model_ref(model: str) -> str:
@@ -232,16 +238,12 @@ def _bare_model_ref(model: str) -> str:
 def framework_price_table_cost(ctx: CostContext) -> float | None:
     """Price a model from :data:`FRAMEWORK_PRICE_TABLE`, else return ``None``.
 
-    Runs before :func:`genai_prices_cost` and answers only for the ids it carries, so it never
-    shadows a community price. Match is by prefix on the bare id: ``claude-opus-5``,
-    ``claude-opus-5-20260401``, ``anthropic.claude-opus-5`` and ``claude-opus-5@20260401`` are
-    one row.
+    Runs before :func:`genai_prices_cost` and answers only for the ids it carries. The match is on
+    the bare id: ``claude-opus-5``, ``claude-opus-5-20260401``, ``anthropic.claude-opus-5`` and
+    ``claude-opus-5@20260401`` are one row, and ``claude-opus-5-5`` is not.
     """
-    ref = _bare_model_ref(ctx.model)
-    for prefix, row in FRAMEWORK_PRICE_TABLE.items():
-        if ref == prefix or ref.startswith(prefix + "-") or ref.startswith(prefix + "@"):
-            return row.cost(ctx)
-    return None
+    match = framework_price_row(_bare_model_ref(ctx.model))
+    return match[1].cost(ctx) if match is not None else None
 
 
 DEFAULT_RESOLVERS: tuple[CostFn, ...] = (provider_reported_cost, framework_price_table_cost, genai_prices_cost)

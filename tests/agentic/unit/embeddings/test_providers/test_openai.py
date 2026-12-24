@@ -56,7 +56,8 @@ def test_explicit_endpoint_and_credentials_are_forwarded_without_ambient_routing
     monkeypatch.setenv("OPENAI_BASE_URL", "https://ambient.invalid/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "ambient-test-value")
     OpenAIEmbedder(api_key="explicit-test-value", base_url="http://127.0.0.1:11434/v1")
-    mock_client_cls.assert_called_once_with(api_key="explicit-test-value", base_url="http://127.0.0.1:11434/v1")
+    sent = mock_client_cls.call_args.kwargs
+    assert (sent["api_key"], sent["base_url"]) == ("explicit-test-value", "http://127.0.0.1:11434/v1")
 
 
 async def test_real_sdk_uses_explicit_embedding_endpoint_and_closes_its_client(monkeypatch):
@@ -80,7 +81,7 @@ async def test_real_sdk_uses_explicit_embedding_endpoint_and_closes_its_client(m
     client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
 
     def construct(**kwargs):
-        return AsyncOpenAI(**kwargs, http_client=client, max_retries=0)
+        return AsyncOpenAI(**{**kwargs, "http_client": client}, max_retries=0)
 
     monkeypatch.setenv("OPENAI_BASE_URL", "https://ambient.invalid/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "ambient-test-value")

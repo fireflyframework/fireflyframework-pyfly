@@ -12,6 +12,7 @@ try:
 except ImportError:
     boto3 = None
 
+from pyfly.agentic._credential_address import require_plain_parts
 from pyfly.agentic.embeddings.base import BaseEmbedder
 from pyfly.agentic.exceptions import EmbeddingProviderError
 
@@ -37,6 +38,7 @@ class BedrockEmbedder(BaseEmbedder):
         super().__init__(model=model, dimensions=dimensions, **kwargs)
         if boto3 is None:
             raise ImportError("The 'boto3' package is required for BedrockEmbedder. Install it with: pip install boto3")
+        require_plain_parts(type(self).__name__, region=region)
         self._client = boto3.client("bedrock-runtime", region_name=region)
 
     async def _embed_batch(self, texts: list[str], **kwargs: Any) -> list[list[float]]:

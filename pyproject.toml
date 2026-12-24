@@ -43,15 +43,15 @@ mcp = ["mcp==2.3.0", "starlette>=0.27.0", "opentelemetry-api>=1.45.2", "certifi>
 
 # Native Agentic runtime and opt-in provider/storage integrations.
 agentic = [
-    "pydantic-ai[ag-ui,bedrock,cohere,groq,huggingface,mistral,retries,spec,temporal,ui,xai]==2.59.0",
+    "pydantic-ai[ag-ui,bedrock,cohere,groq,huggingface,mistral,retries,spec,temporal,ui,xai]==2.84.0",
     "pydantic>=2.14.1,<3",
     "pydantic-settings>=2.16.1,<3",
-    "jinja2>=3.1.0",
+    "jinja2>=3.1.6",
     "httpx>=0.28.0",
     "certifi>=2026.10.19",
     "opentelemetry-api>=1.45.2",
     "opentelemetry-sdk>=1.45.2",
-    "genai-prices>=0.1.13,<0.2",
+    "genai-prices>=0.4.1,<0.5",
     "markdown-it-py>=4.2.0",
     "pyyaml>=6.0",
     "python-dotenv>=1.2.4",
@@ -140,7 +140,7 @@ agentic-watch = [
 ]
 agentic-binary = [
     "pyfly[agentic]",
-    "pypdf>=6.21.4,<7",
+    "pypdf>=7.4.2,<8",
     "Pillow>=13.0.0",
     "pillow-heif>=1.8.1",
     "cairosvg>=2.9.1",

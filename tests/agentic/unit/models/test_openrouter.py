@@ -44,7 +44,8 @@ def credentials(monkeypatch):
 @pytest.mark.parametrize("base_url", [None, "https://router.example.test/custom/v1"])
 async def test_factory_uses_native_openrouter_identity_endpoint_and_environment(policy, base_url):
     factory = ModelFactory(client_policy=ModelClientPolicy() if policy else None)
-    model = await factory.build(ModelSpec("openrouter", "anthropic/claude-sonnet-4.5", base_url=base_url))
+    credential = Credential.api_key("synthetic-router-key") if base_url else Credential.none()
+    model = await factory.build(ModelSpec("openrouter", "anthropic/claude-sonnet-4.5", credential, base_url=base_url))
     try:
         assert isinstance(model, OpenRouterModel)
         assert extract_model_info(model) == ("openrouter", "anthropic/claude-sonnet-4.5")

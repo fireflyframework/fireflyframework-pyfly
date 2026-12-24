@@ -212,6 +212,17 @@ class RateLimitError(QuotaError):
     """Raised when a rate limit is exceeded."""
 
 
+# -- Provider clients --------------------------------------------------
+
+
+class CredentialAddressError(AgenticError):
+    """A provider's credential would reach an address that the source of the credential did not choose.
+
+    Embedders and vector stores raise it. For a model, ``ModelFactory`` raises ``ModelBuildError`` with the same
+    message.
+    """
+
+
 # -- Embeddings --------------------------------------------------------
 
 

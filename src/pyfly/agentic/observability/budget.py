@@ -7,6 +7,10 @@
 A :class:`BudgetGate` holds a sequence of :class:`BudgetRule` objects.
 Each rule has a window (calendar-aligned), a mode (hard | soft), and a
 ``match`` dict that filters which calls it applies to.
+
+Spend is counted in the memory of one process. Two workers count separately and a
+restart starts from zero, so a gate is a safety net for a process, not a limit for a
+deployment.
 """
 
 from __future__ import annotations
@@ -86,7 +90,7 @@ def _rule_matches(rule: BudgetRule, ctx: ScopeContext) -> bool:
 
 
 class BudgetGate:
-    """Hold a set of :class:`BudgetRule` accumulators and enforce them."""
+    """Hold a set of :class:`BudgetRule` accumulators, in this process only, and enforce them."""
 
     def __init__(self, rules: Sequence[BudgetRule]) -> None:
         self._rules: tuple[BudgetRule, ...] = tuple(rules)

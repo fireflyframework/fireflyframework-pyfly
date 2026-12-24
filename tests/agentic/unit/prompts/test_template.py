@@ -16,10 +16,12 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
 import yaml
+from packaging.requirements import Requirement
 
 from pyfly.agentic import PromptError
 from pyfly.agentic.prompts.template import Prompt, PromptTemplate
@@ -60,3 +62,35 @@ def test_prompt_template_render_missing_variables(prompt):
 
     with pytest.raises(PromptError, match="Template 'TestTemplate' is missing required variables: query"):
         template.render()
+
+
+@pytest.mark.parametrize("part", ["system", "user"])
+def test_a_template_cannot_reach_the_internals_of_its_values(part):
+    source = "You are {{ role.__class__.__name__ }}."
+    template = PromptTemplate("stored", source if part == "system" else "", source if part == "user" else "")
+    with pytest.raises(PromptError, match="'stored'.*not allowed"):
+        template.render(role="reviewer")
+
+
+def test_ordinary_template_features_are_unchanged():
+    source = (
+        "{% macro item(x) %}- {{ x|upper }}{% endmacro %}"
+        "{% set names = [] %}{% for t in tools.items() %}{{ names.append(t[0]) or '' }}{% endfor %}"
+        "{{ names|join(', ') }} {{ item(role.strip()) }} {{ '%05.1f'|format(score) }} {{ person.name }}"
+    )
+
+    class Person:
+        name = "Ada"
+
+    rendered = PromptTemplate("features", source, "").render(
+        tools={"search": 1, "read": 2}, role=" judge ", score=2.25, person=Person()
+    )
+    assert rendered.system == "search, read - JUDGE 002.2 Ada"
+
+
+def test_no_extra_allows_a_jinja_whose_sandbox_has_known_escapes():
+    pyproject = tomllib.loads((Path(__file__).parents[4] / "pyproject.toml").read_text(encoding="utf-8"))
+    extras = pyproject["project"]["optional-dependencies"]
+    declared = {name: Requirement(entry) for name, entries in extras.items() for entry in entries if "jinja2" in entry}
+    assert "agentic" in declared
+    assert [name for name, requirement in declared.items() if requirement.specifier.contains("3.1.5")] == []

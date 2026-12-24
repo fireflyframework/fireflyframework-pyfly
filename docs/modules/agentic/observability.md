@@ -111,7 +111,7 @@ export PYFLY_AGENTIC_NATIVE_INSTRUMENTATION_ENABLED=false
 | `instrumentation_version` | `PYFLY_AGENTIC_INSTRUMENTATION_VERSION` | `5` | GenAI semantic-convention version. Select `5` or `6`; legacy configured values `1`–`4` are accepted and mapped to `5`. |
 | `instrumentation_event_mode` | `PYFLY_AGENTIC_INSTRUMENTATION_EVENT_MODE` | `attributes` | Legacy compatibility setting with no effect. Pydantic AI 2.x puts model-message events in span attributes; `logs` no longer enables a separate log-event stream. |
 
-The pinned Pydantic AI 2.59.0 uses instrumentation version `5` by default. If upgrading a host
+The pinned Pydantic AI 2.84.0 uses instrumentation version `5` by default. If upgrading a host
 that consumed version `1`–`4` telemetry or separate log events, update its queries
 and exporters for the effective version `5` span format. Version `6` is an explicit
 opt-in. `instrumentation_include_content` continues to control whether message
@@ -431,9 +431,9 @@ dimensions. PyFly accounting instruments additionally use `agent`, `model`,
 points can merge independent series; do not count native model and PyFly accounting
 totals twice. Failed default agent runs increment `pyfly.agentic.errors.total`.
 
-Pydantic AI 2.59.0 can leave a mid-response failed `chat` span UNSET while its
-`invoke_agent` and enclosing framework span report ERROR. Use the enclosing run's
-outcome rather than interpreting UNSET as success.
+A stream that fails in the middle of a response ends its `chat`, `invoke_agent`, and
+enclosing framework spans with ERROR. Before Pydantic AI 2.84.0, the `chat` span could
+stay UNSET.
 
 Content capture defaults to `false`, including binary data and model-request
 parameters. This is not a general secret scanner: upstream still emits tool
@@ -528,9 +528,21 @@ into `PipelineResult.usage`.
 Each LLM call is priced by a chain of resolver callables, each returning `float | None`.
 The default chain (`DEFAULT_RESOLVERS`) tries `provider_reported_cost` first (an
 authoritative per-call USD from a raw provider payload supplied by an integration,
-such as OpenRouter's `usage.cost`), then `framework_price_table_cost` for the model
-IDs with explicit framework rates, and finally `genai_prices_cost` for computation
+such as OpenRouter's `usage.cost`), then `framework_price_table_cost` for model IDs with a
+row in `FRAMEWORK_PRICE_TABLE`, and finally `genai_prices_cost` for computation
 against the `genai-prices` catalogue. The first resolver with a known cost wins.
+
+The table is empty: the catalogue prices every current Claude model, with its regional
+Bedrock rate and its cache rate. Add a row only for a model the catalogue does not know yet,
+and remove it when it does, because a row wins over the catalogue. A row covers the snapshots
+and versions of its model (`claude-opus-5-20260401`, `claude-opus-5@20260401`), never a later
+model (`claude-opus-5-5`).
+
+> **Upgrading.** Earlier releases priced each Claude 5.x model as Claude 5: Opus 5.5 at 5/25 USD
+> per million tokens instead of 4/20, Fable 5.2 at 10/50 instead of 8/40, and Bedrock regional
+> profiles without their 10% premium. Recorded costs, budgets, and quotes change with this
+> release. A quote for `claude-opus-5` now has `source="genai_prices"`. `FRAMEWORK_PRICE_TABLE` is
+> empty: code that reads its Claude 5 rows must use `quote_model_price()`.
 
 **Model identity is provider-agnostic.** Pricing keys off
 `get_model_identifier(model)` (`model_utils`), which normalises both
@@ -613,7 +625,7 @@ snapshot = asdict(quote)  # Host serialization must encode Decimal and datetime.
 Supply an explicit canonical pricing `provider`, or a `provider:model` reference.
 A transport such as `openai-chat` or `openai-compatible` does not establish an
 OpenAI billing identity; local identities and cross-provider fallback rows return
-`None`. Framework table rows apply only to explicit first-party Anthropic pricing.
+`None`. Rows added to `FRAMEWORK_PRICE_TABLE` apply only to explicit first-party Anthropic pricing.
 Other identities use public `genai-prices` provider/model lookup. The returned
 `provider` and `model` identify the resolved source row.
 
@@ -667,6 +679,13 @@ Runtime methods:
   HARD breaches raise, SOFT breaches log a warning. `UsageTracker.record()` calls this.
 - `spend(rule_name)` returns accumulated spend for the current window bucket;
   `reset(rule_name=None)` clears one rule (or all).
+
+> **The totals belong to one process.** They live in memory: each worker or replica counts its
+> own spend, and a restart starts from zero, in `MONTHLY` and `LIFETIME` windows too. With four
+> workers, a limit of 5 USD can become 20 USD. Use a gate to stop a run that goes wrong. For a
+> limit that covers a deployment, keep the ledger in your database: reserve an amount from
+> [`quote_model_price()`](#pre-effect-text-rate-quotes) in a transaction before the call, and
+> settle it with the recorded cost afterwards.
 
 For the single-tenant case, the `budget_limit_usd` config field auto-installs a
 runtime-wide HARD `BudgetRule` (`name="config_global"`) on the default tracker.

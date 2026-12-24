@@ -12,6 +12,7 @@ try:
 except ImportError:
     glm = None  # type: ignore[assignment]
 
+from pyfly.agentic._credential_address import admitted_address, require_plain_parts
 from pyfly.agentic.embeddings.base import BaseEmbedder
 from pyfly.agentic.exceptions import EmbeddingProviderError
 
@@ -41,8 +42,14 @@ class GoogleEmbedder(BaseEmbedder):
                 "The 'google-generativeai' package is required for GoogleEmbedder. "
                 "Install it with: pip install google-generativeai"
             )
-        key = api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-        self._client = glm.GenerativeServiceClient(transport="rest", client_options={"api_key": key})
+        require_plain_parts(type(self).__name__, model=model)
+        address = admitted_address(
+            "google-embeddings", "google", secret=api_key, base_url=None, name=type(self).__name__
+        )
+        options = {"api_key": api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")}
+        if address is not None:
+            options["api_endpoint"] = address
+        self._client = glm.GenerativeServiceClient(transport="rest", client_options=options)
 
     async def _embed_batch(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
         """Embed a single batch using this adapter's credentials and transport."""
