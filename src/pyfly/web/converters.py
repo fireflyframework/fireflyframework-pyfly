@@ -208,6 +208,9 @@ class HttpxExceptionConverter:
       ``RemoteProtocolError``, etc.) →
       :class:`~pyfly.kernel.exceptions.BadGatewayException` (HTTP **502**).
 
+    The text of the error is left out, because it holds the address of the call: an internal system, and whatever
+    its path and query carry. The request log has it.
+
     Lazy-imports httpx so this converter is a no-op without the library.
     """
 
@@ -226,19 +229,13 @@ class HttpxExceptionConverter:
             if isinstance(exc, httpx.TimeoutException):
                 from pyfly.kernel.exceptions import GatewayTimeoutException  # noqa: PLC0415
 
-                return GatewayTimeoutException(
-                    f"Upstream service timed out: {exc}",
-                    code="GATEWAY_TIMEOUT",
-                )
+                return GatewayTimeoutException("Upstream service timed out", code="GATEWAY_TIMEOUT")
         except ImportError:
             pass
 
         from pyfly.kernel.exceptions import BadGatewayException  # noqa: PLC0415
 
-        return BadGatewayException(
-            f"Upstream service error: {exc}",
-            code="BAD_GATEWAY",
-        )
+        return BadGatewayException("Upstream service error", code="BAD_GATEWAY")
 
 
 class CircuitBreakerExceptionConverter:

@@ -726,6 +726,9 @@ exceptions into PyFly exceptions before deciding the status:
 | `HttpxExceptionConverter` | other `httpx.HTTPError` subclasses | `BadGatewayException` | 502 |
 | `CircuitBreakerExceptionConverter` | `CircuitBreakerException` (open circuit) | `ServiceUnavailableException` | 503 |
 
+The response of a failed `httpx` call does not show the error's text, which holds the address of the call. The request
+log does. (Before 26.12.01 the response showed it.)
+
 The SQLAlchemy, persistence, httpx and circuit-breaker converters are **lazy-loaded**:
 each converter's `can_handle()` method performs its own `import` at check time, so the
 converter silently returns `False` (and is a no-op) when the corresponding library

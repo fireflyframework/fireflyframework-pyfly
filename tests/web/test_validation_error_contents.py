@@ -19,8 +19,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+import httpx
 import pytest
 from pydantic import BaseModel, Field, ValidationError
+from starlette.requests import Request
+from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from pyfly.container import component, rest_controller
@@ -168,3 +171,19 @@ def test_validate_model_still_tells_its_caller_the_value() -> None:
 def test_an_error_the_application_wrote_itself_is_answered_as_it_is() -> None:
     with _application() as client:
         assert client.post("/payments/own-words").json()["error"]["context"]["errors"][0]["input"] == "yours"
+
+
+@pytest.mark.parametrize("error", [httpx.HTTPStatusError, httpx.ConnectError, httpx.ReadTimeout])
+def test_a_failed_upstream_call_does_not_show_its_address(error: type[httpx.HTTPError]) -> None:
+    """The address may hold an identifier or a token, and it names a system the caller must not know."""
+    address = "http://ledger.internal/accounts/42?token=t0ken"
+
+    async def call(request: Request) -> None:
+        sent = httpx.Request("GET", address)
+        text = f"Server error '503 Service Unavailable' for url '{address}'"
+        raise error(text, request=sent, **({"response": httpx.Response(503)} if error is httpx.HTTPStatusError else {}))
+
+    app = create_app(extra_routes=[Route("/", call)])
+    response = TestClient(app, raise_server_exceptions=False).get("/")
+    assert response.status_code == (504 if error is httpx.ReadTimeout else 502)
+    assert "ledger" not in response.text and "t0ken" not in response.text
