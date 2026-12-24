@@ -28,6 +28,7 @@ from pyfly.container.ordering import HIGHEST_PRECEDENCE, order
 from pyfly.context import ApplicationContext
 from pyfly.core import Config
 from pyfly.kernel.exceptions import PyFlyException, ValidationException
+from pyfly.validation.helpers import validate_model
 from pyfly.web import Body, Valid, post_mapping, request_mapping
 from pyfly.web.adapters.starlette import create_app
 
@@ -59,6 +60,14 @@ class Payments:
     @post_mapping("/ledger")
     async def ledger(self) -> dict[str, int]:
         return {"balance": LedgerRow.model_validate({"balance": SECRET}).balance}
+
+    @post_mapping("/ledger-checked")
+    async def ledger_checked(self) -> dict[str, int]:
+        return {"balance": validate_model(LedgerRow, {"balance": SECRET}).balance}
+
+    @post_mapping("/own-words")
+    async def own_words(self) -> None:
+        raise ValidationException("No", code="NO", context={"errors": [{"loc": ["iban"], "input": "yours"}]})
 
 
 class _Translated:
@@ -118,9 +127,10 @@ def test_a_converter_with_no_order_stays_behind_the_default_ones(path: str) -> N
         assert client.post(path, json=INVALID).json()["error"]["code"] == "VALIDATION_ERROR"
 
 
-def test_the_error_of_a_value_the_server_read_does_not_show_it() -> None:
+@pytest.mark.parametrize("path", ["/payments/ledger", "/payments/ledger-checked"])
+def test_the_error_of_a_value_the_server_read_does_not_show_it(path: str) -> None:
     with _application() as client:
-        response = client.post("/payments/ledger")
+        response = client.post(path)
     assert response.json()["error"]["code"] == "VALIDATION_ERROR"
     assert response.json()["error"]["context"]["errors"][0]["loc"] == ["balance"]
     assert SECRET not in response.text
@@ -146,3 +156,15 @@ def test_the_request_log_names_the_field_and_not_its_value(path: str, request_lo
     (entry,) = [entry for entry in request_log if entry["event"] == "http_request_failed"]
     assert ("balance" if path.endswith("ledger") else "amount") in entry["error"]
     assert SECRET not in str(entry)
+
+
+def test_validate_model_still_tells_its_caller_the_value() -> None:
+    """The guide documents it; the web layer is what keeps it from the response."""
+    with pytest.raises(ValidationException) as invalid:
+        validate_model(LedgerRow, {"balance": SECRET})
+    assert invalid.value.context["errors"][0]["input"] == SECRET
+
+
+def test_an_error_the_application_wrote_itself_is_answered_as_it_is() -> None:
+    with _application() as client:
+        assert client.post("/payments/own-words").json()["error"]["context"]["errors"][0]["input"] == "yours"

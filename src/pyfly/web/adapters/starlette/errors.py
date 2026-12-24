@@ -189,8 +189,12 @@ async def global_exception_handler(request: Request, exc: Exception) -> Response
         status = _get_status_code(exc)
         message = str(exc)
         code = exc.code or type(exc).__name__
+        from pyfly.web.converters import may_show_inputs
+
         context = _json_safe(exc.context) if exc.context else None
-        if isinstance(exc, ValidationException) and not _state_flag(request, "pyfly_validation_include_input", True):
+        if isinstance(exc, ValidationException) and not (
+            _state_flag(request, "pyfly_validation_include_input", True) and may_show_inputs(exc)
+        ):
             context = _without_inputs(context)
     else:
         status = 500

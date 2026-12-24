@@ -81,14 +81,28 @@ def error_text(exc: BaseException) -> str:
     return f"Validation failed: {validation_detail(cause)}" if isinstance(cause, ValidationError) else str(exc)
 
 
+#: Marks a validation error whose rejected values the caller sent.
+_FROM_CALLER = "__pyfly_input_from_caller__"
+
+
 def validation_exception(error: ValidationError, *, include_input: bool) -> ValidationException:
     """*error* as the exception the web layer answers with 422. With *include_input* each entry of
     ``context["errors"]`` shows the value it rejects, which is only right for a value the caller sent."""
-    return ValidationException(
+    exception = ValidationException(
         f"Validation failed: {validation_detail(error)}",
         code="VALIDATION_ERROR",
         context={"errors": error.errors(include_input=include_input)},
     )
+    if include_input:
+        setattr(exception, _FROM_CALLER, True)
+    return exception
+
+
+def may_show_inputs(error: ValidationException) -> bool:
+    """Whether the response may repeat the rejected values in *error*. Those of a Pydantic error may, only when the
+    resolver found them in the request: ``validate_model()`` in a handler may have read them from a store. An error
+    the application wrote itself is its own business."""
+    return getattr(error, _FROM_CALLER, False) or not isinstance(error.__cause__, ValidationError)
 
 
 class PydanticExceptionConverter:

@@ -692,9 +692,12 @@ pyfly:
       include-input: false   # default: true
 ```
 
-A `ValidationError` that reaches the exception handler by itself, from a bare `Body[T]` or from something the handler
-validated (a stored row, another service's answer), never shows `input`: the value may not be the caller's. Neither
+An error from anything else never shows `input`: a bare `Body[T]`, or something the handler validated itself, with the
+model or with `validate_model()` (a stored row, another service's answer). The value may not be the caller's. Neither
 does the request log, which names the fields that failed and why.
+
+The message of an error and the names of its fields are always shown and logged. Do not write the rejected value in
+the message of a validator of your own, nor the text of a `ValidationError` in another exception's message.
 
 **Upgrading to 26.12.01.** Those errors, and the log line `http_request_failed`, used to show the rejected values.
 
