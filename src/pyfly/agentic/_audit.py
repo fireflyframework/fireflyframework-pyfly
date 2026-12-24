@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import inspect
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
@@ -33,13 +34,35 @@ def _hint(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def _is_sdk_model(model: object, module: str, name: str) -> bool:
+    """Whether *model* is exactly this SDK class, without importing a provider nobody loaded."""
+    loaded = sys.modules.get(f"pydantic_ai.models.{module}")
+    return loaded is not None and type(model) is getattr(loaded, name, None)
+
+
 def _require_model_adapter(model: object) -> None:
+    """Admit only adapters whose request is one HTTP attempt, so one record describes one attempt.
+
+    OpenAI and Anthropic honor the per-request ``max_retries=0`` that the audit sets. The Bedrock Converse
+    adapter has no such setting: its client must have been built with a single attempt.
+    """
     from pydantic_ai.models.function import FunctionModel
     from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
     from pydantic_ai.models.test import TestModel
 
-    if type(model) not in {FunctionModel, TestModel, OpenAIChatModel, OpenAIResponsesModel}:
-        raise AuditError("Automatic model audit requires a supported per-attempt adapter; no request was admitted")
+    if type(model) in {FunctionModel, TestModel, OpenAIChatModel, OpenAIResponsesModel} or _is_sdk_model(
+        model, "anthropic", "AnthropicModel"
+    ):
+        return
+    if _is_sdk_model(model, "bedrock", "BedrockConverseModel"):
+        retries = cast(Any, model).client.meta.config.retries or {}
+        if retries.get("total_max_attempts") == 1:
+            return
+        raise AuditError(
+            "Automatic model audit records one HTTP attempt per request, and this Bedrock client may retry; build it "
+            "with ModelClientPolicy(max_retries=0) or settings={'max_retries': 0}. No request was admitted"
+        )
+    raise AuditError("Automatic model audit requires a supported per-attempt adapter; no request was admitted")
 
 
 def require_execution_loop(runtime: AgenticRuntime) -> None:
@@ -316,8 +339,12 @@ class AuditAgentCapability(AbstractCapability[Any]):
         invocation.check()
         model = request_context.model
         _require_model_adapter(model)
-        settings = cast(ModelSettings, {**(request_context.model_settings or {}), "max_retries": 0})
-        return replace(request_context, model=_RecordedModel(model, invocation), model_settings=settings)
+        settings = {**(request_context.model_settings or {}), "max_retries": 0}
+        if _is_sdk_model(model, "bedrock", "BedrockConverseModel"):
+            settings.pop("max_retries")  # fixed on its client; the adapter would warn on every request
+        return replace(
+            request_context, model=_RecordedModel(model, invocation), model_settings=cast(ModelSettings, settings)
+        )
 
     async def wrap_model_request(
         self,

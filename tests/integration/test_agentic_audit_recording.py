@@ -148,6 +148,141 @@ async def test_real_sdk_http_failure_has_one_attempt_despite_sdk_default_retries
             await sdk.close()
 
 
+CLAUDE_REPLY = {
+    "id": "msg_1",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-haiku-5-5",
+    "content": [{"type": "text", "text": "fixture private reply"}],
+    "stop_reason": "end_turn",
+    "stop_sequence": None,
+    "usage": {"input_tokens": 12, "output_tokens": 3},
+}
+
+
+def claude(transport: str, client):
+    """The SDK's own Anthropic adapter over a fake transport, directly and on Bedrock."""
+    from anthropic import AsyncAnthropic, AsyncAnthropicBedrock
+    from pydantic_ai.models.anthropic import AnthropicModel
+    from pydantic_ai.providers.anthropic import AnthropicProvider
+
+    if transport == "anthropic":
+        sdk = AsyncAnthropic(api_key="fixture-key", base_url="https://fixture.invalid", http_client=client)
+        return AnthropicModel("claude-haiku-5-5", provider=AnthropicProvider(anthropic_client=sdk)), sdk
+    sdk = AsyncAnthropicBedrock(
+        aws_access_key="fixture", aws_secret_key="fixture", aws_region="eu-west-1", http_client=client
+    )
+    return AnthropicModel("anthropic.claude-haiku-5-5", provider=AnthropicProvider(anthropic_client=sdk)), sdk
+
+
+@pytest.mark.parametrize("transport", ["anthropic", "bedrock"])
+@pytest.mark.parametrize("status", [200, 503])
+async def test_each_claude_request_is_one_attempt_and_one_record(
+    relational_backend: RelationalBackend, transport: str, status: int
+):
+    import httpx2
+
+    _, journal, recorder = await setup(relational_backend)
+    app = runtime(recorder)
+    calls = []
+
+    async def answer(request):
+        entries = await journal.read(SCOPE)
+        assert (entries[-1].event.event_type, entries[-1].event.outcome) == ("agentic.model.request", "intent")
+        calls.append(True)
+        return httpx2.Response(status, json=CLAUDE_REPLY if status == 200 else {"error": {"message": "private"}})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as client:
+        model, sdk = claude(transport, client)
+        assert sdk.max_retries > 0
+        try:
+            agent = app.agent_factory.create(f"claude-{transport}", model=model, model_settings={"max_tokens": 200})
+            if status == 200:
+                assert (await agent.run("fixture private prompt")).output == "fixture private reply"
+            else:
+                with pytest.raises(AuditEffectUncertain):
+                    await agent.run("fixture private prompt")
+            assert calls == [True]
+            assert sdk.max_retries > 0
+            entries = await journal.read(SCOPE)
+            requests = [entry.event for entry in entries if entry.event.event_type == "agentic.model.request"]
+            assert [event.outcome for event in requests] == ["intent", "observed" if status == 200 else "unknown"]
+            if status == 200:
+                assert (requests[1].usage.input_tokens, requests[1].usage.output_tokens) == (12, 3)
+            assert "private" not in b"".join(entry.to_bytes() for entry in entries).decode()
+        finally:
+            await app.aclose()
+
+
+@pytest.mark.parametrize("retries", [None, 0], ids=["sdk-retries", "one-attempt"])
+async def test_converse_is_audited_only_when_its_client_makes_one_attempt(
+    relational_backend: RelationalBackend, retries, recwarn
+):
+    from botocore.awsrequest import AWSResponse
+    from pydantic_ai.exceptions import UnsupportedSettingWarning
+
+    from pyfly.agentic.models import Credential, ModelFactory, ModelSpec
+    from pyfly.audit import AuditError
+
+    _, journal, recorder = await setup(relational_backend)
+    app = runtime(recorder)
+    model = await ModelFactory().build(
+        ModelSpec(
+            "bedrock",
+            "anthropic.claude-haiku-5-5",
+            Credential.api_key("fixture:fixture"),
+            region="eu-west-1",
+            settings={} if retries is None else {"max_retries": retries},
+        )
+    )
+    calls = []
+
+    class Body:
+        def stream(self, **_):
+            yield b'{"message": "private"}'
+
+    def unavailable(request, **_):
+        calls.append(True)
+        return AWSResponse(request.url, 503, {}, Body())
+
+    model.client.meta.events.register_last("before-send.bedrock-runtime", unavailable)
+    try:
+        agent = app.agent_factory.create("converse", model=model)
+        if retries is None:
+            with pytest.raises(AuditError, match="max_retries=0"):
+                await agent.run("fixture private prompt")
+            assert calls == [] and await journal.read(SCOPE) == ()
+            return
+        with pytest.raises(AuditEffectUncertain):
+            await agent.run("fixture private prompt")
+        assert calls == [True]
+        outcomes = [
+            entry.event.outcome
+            for entry in await journal.read(SCOPE)
+            if entry.event.event_type == "agentic.model.request"
+        ]
+        assert outcomes == ["intent", "unknown"]
+        assert not [w for w in recwarn if issubclass(w.category, UnsupportedSettingWarning)]
+    finally:
+        await app.aclose()
+
+
+async def test_a_model_that_hides_several_attempts_is_still_refused(relational_backend: RelationalBackend):
+    from pydantic_ai.models.fallback import FallbackModel
+
+    from pyfly.audit import AuditError
+
+    _, journal, recorder = await setup(relational_backend)
+    app = runtime(recorder)
+    try:
+        agent = app.agent_factory.create("fallback", model=FallbackModel(TestModel(), TestModel()))
+        with pytest.raises(AuditError, match="per-attempt adapter"):
+            await agent.run("fixture private prompt")
+        assert await journal.read(SCOPE) == ()
+    finally:
+        await app.aclose()
+
+
 @pytest.mark.parametrize("broken", [False, True])
 async def test_stream_completes_or_retains_unknown_without_content(relational_backend: RelationalBackend, broken: bool):
     _, journal, recorder = await setup(relational_backend)
