@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from sqlalchemy import text
 
 from pyfly.audit.ports import AuditError
@@ -36,26 +38,40 @@ def mutation_guard_ddl(dialect: str) -> tuple[str, ...]:
 
 
 async def ensure_mutation_guards(datasource: object, dialect: str, *, create: bool) -> None:
+    """Make sure the journal's table refuses changes; with *create*, install the guards that are missing.
+
+    PostgreSQL does not let two transactions replace one function or trigger at once, and processes start together:
+    one installs the guards while the others wait for its lock, and then find them."""
     async with infrastructure_unit(datasource) as session:
-        if create:
-            for statement in mutation_guard_ddl(dialect):
-                await session.execute(text(statement))
-        if dialect == "sqlite":
-            rows = await session.execute(
-                text("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='pyfly_audit_entries'")
-            )
-            required = {
-                "pyfly_audit_entries_no_update",
-                "pyfly_audit_entries_no_delete",
-                "pyfly_audit_entries_no_replace",
-            }
-        else:
-            rows = await session.execute(
-                text(
-                    "SELECT tgname FROM pg_trigger WHERE tgrelid='pyfly_audit_entries'::regclass "
-                    "AND tgenabled IN ('O','A') AND NOT tgisinternal"
+        if create and not await _guarded(session, dialect):
+            if dialect == "postgresql":
+                await session.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))"), {"name": "pyfly_audit_guards"}
                 )
-            )
-            required = {"pyfly_audit_entries_no_mutation", "pyfly_audit_entries_no_truncate"}
-        if not required.issubset({row[0] for row in rows}):
+            if dialect != "postgresql" or not await _guarded(session, dialect):
+                for statement in mutation_guard_ddl(dialect):
+                    await session.execute(text(statement))
+        if not await _guarded(session, dialect):
             raise AuditError("Audit mutation guards are missing; apply the audit schema migration")
+
+
+async def _guarded(session: Any, dialect: str) -> bool:
+    """Whether every guard is there and enabled."""
+    if dialect == "sqlite":
+        rows = await session.execute(
+            text("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='pyfly_audit_entries'")
+        )
+        required = {
+            "pyfly_audit_entries_no_update",
+            "pyfly_audit_entries_no_delete",
+            "pyfly_audit_entries_no_replace",
+        }
+    else:
+        rows = await session.execute(
+            text(
+                "SELECT tgname FROM pg_trigger WHERE tgrelid='pyfly_audit_entries'::regclass "
+                "AND tgenabled IN ('O','A') AND NOT tgisinternal"
+            )
+        )
+        required = {"pyfly_audit_entries_no_mutation", "pyfly_audit_entries_no_truncate"}
+    return required.issubset({row[0] for row in rows})

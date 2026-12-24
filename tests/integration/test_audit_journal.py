@@ -606,3 +606,31 @@ async def test_once_admission_requires_active_write_unit_and_intent_facts(
         async with infrastructure_unit(instance.engine):
             await admit_once(instance, event())
     assert not await instance.read(SCOPE)
+
+
+async def test_processes_that_start_together_install_the_guards_once(relational_backend: RelationalBackend) -> None:
+    """They replaced the same function at once, and PostgreSQL failed all of them but one."""
+    for _attempt in range(5):
+        journals = [SqlAuditJournal(relational_backend.create_engine(), create_tables=True) for _ in range(8)]
+        await asyncio.gather(*(journal.start() for journal in journals))
+        for journal in journals:
+            await journal.stop()
+        async with relational_backend.create_engine().begin() as connection:
+            await connection.execute(text("DROP TABLE pyfly_audit_entries"))
+            if connection.dialect.name == "postgresql":
+                await connection.execute(text("DROP FUNCTION IF EXISTS pyfly_audit_reject_mutation()"))
+
+
+async def test_a_restart_changes_nothing_of_the_guards_that_exist(relational_backend: RelationalBackend) -> None:
+    from sqlalchemy import event as sqlalchemy_event
+
+    first = SqlAuditJournal(relational_backend.create_engine(), create_tables=True)
+    await first.start()
+    await first.stop()
+    engine = relational_backend.create_engine()
+    statements: list[str] = []
+    sqlalchemy_event.listen(engine.sync_engine, "before_cursor_execute", lambda *call: statements.append(call[2]))
+    again = SqlAuditJournal(engine, create_tables=True)
+    await again.start()
+    await again.stop()
+    assert not [statement for statement in statements if "TRIGGER" in statement and "CREATE" in statement]
