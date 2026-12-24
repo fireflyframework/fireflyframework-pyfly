@@ -96,6 +96,8 @@ Name that header, and only for a source whose headers you trust, because somethi
 processor.register_event_id("internal-gateway", lambda event: event.headers.get("X-Event-Id"))
 ```
 
+`event.headers` finds a header whatever its case.
+
 ## Idempotency providers (SP-6)
 
 The processor deduplicates events by idempotency key using a pluggable

@@ -12,6 +12,25 @@ from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 
 
+class WebhookHeaders(dict[str, str]):
+    """The headers of a delivery, under the names the server gave them, found whatever the case: HTTP names have none,
+    and a server may hand them over in lower case."""
+
+    def __getitem__(self, name: str) -> str:
+        return super().__getitem__(self._given(name))
+
+    def __contains__(self, name: object) -> bool:
+        return super().__contains__(self._given(name))
+
+    def get(self, name: str, default: Any = None) -> Any:
+        return super().get(self._given(name), default)
+
+    def _given(self, name: Any) -> Any:
+        if super().__contains__(name) or not isinstance(name, str):
+            return name
+        return next((given for given in self if given.lower() == name.lower()), name)
+
+
 @dataclass
 class WebhookEvent:
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -22,6 +41,9 @@ class WebhookEvent:
     raw_body: bytes = b""
     received_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     idempotency_key: str | None = None
+
+    def __post_init__(self) -> None:
+        self.headers = WebhookHeaders(self.headers)
 
 
 @runtime_checkable

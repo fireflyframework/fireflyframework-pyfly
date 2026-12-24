@@ -96,7 +96,7 @@ class WebhookProcessor:
         *,
         source: str,
         raw_body: bytes,
-        headers: dict[str, str],
+        headers: Mapping[str, str],
         signature_header: str = "X-Signature",
         idempotency_header: str = "X-Idempotency-Key",
     ) -> WebhookEvent:
