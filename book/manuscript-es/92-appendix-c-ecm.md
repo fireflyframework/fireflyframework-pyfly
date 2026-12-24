@@ -234,7 +234,7 @@ servicios externos.
 
 | Clase de adaptador | Valor de `pyfly.ecm.esignature.provider` | Notas |
 |---|---|---|
-| `NoOpESignatureAdapter` | `noop` (por defecto) | Devuelve sobres ficticios; seguro para dev/test |
+| `NoOpESignatureAdapter` | `noop` | Marca todos los sobres como firmados; solo para dev/test. No hay valor por defecto: una aplicación que firma nombra su proveedor |
 | `DocuSignESignatureAdapter` | `docusign` | Llamadas a la API REST mediante `httpx` |
 | `AdobeSignESignatureAdapter` | `adobe` | Llamadas a la API REST mediante `httpx` |
 | `LogaltyESignatureAdapter` | `logalty` | Llamadas a la API REST mediante `httpx` |
@@ -295,10 +295,9 @@ pyfly:
 :::
 
 !!! tip "Empieza con local + noop"
-    En desarrollo, omite las claves `provider` y deja que actúen los valores por
-    defecto: el almacenamiento `local` usa un directorio temporal nuevo y la
-    firma electrónica `noop` devuelve datos ficticios deterministas. No se
-    necesitan servicios externos.
+    En desarrollo, omite el `provider` del almacenamiento y pon el de la firma
+    electrónica en `noop`: `local` usa un directorio temporal nuevo y `noop`
+    devuelve datos ficticios deterministas. No se necesitan servicios externos.
 
 ---
 
