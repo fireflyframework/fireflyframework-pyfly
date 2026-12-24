@@ -80,12 +80,16 @@ async def _send_safely(provider: Any, message: Any) -> NotificationResult:
 
 
 class _Outcomes:
-    """The counters of one channel's results (none without a *metrics* recorder)."""
+    """The counters of one channel's results (none without a *metrics* recorder).
+
+    Counting never fails a send: a recorder that raises must not turn a message the provider took into an error that
+    the caller answers by sending it again.
+    """
 
     def __init__(self, channel: str, metrics: Any | None) -> None:
         self._channel = channel
         self._by_status: dict[EmailStatus, Any] = {}
-        self.suppressed: Any = None
+        self._suppressed: Any = None
         if metrics is None:
             return
         for status, name, description in (
@@ -96,29 +100,36 @@ class _Outcomes:
             self._by_status[status] = metrics.counter(
                 f"pyfly_notifications_{name}_total", description, labels=["channel", "provider"]
             )
-        self.suppressed = metrics.counter(
+        self._suppressed = metrics.counter(
             "pyfly_notifications_suppressed_total", "Notification sends suppressed by opt-out", labels=["channel"]
         )
 
     def count(self, result: NotificationResult) -> None:
         counter = self._by_status.get(result.status)
         if counter is not None:
-            counter.labels(channel=self._channel, provider=result.provider).inc()
+            with contextlib.suppress(Exception):
+                counter.labels(channel=self._channel, provider=result.provider).inc()
+
+    def count_suppressed(self) -> None:
+        if self._suppressed is not None:
+            with contextlib.suppress(Exception):
+                self._suppressed.labels(channel=self._channel).inc()
 
 
-async def _filter_opted_in(preference_service: Any, suppressed: Any, addresses: list[str], channel: str) -> list[str]:
+async def _filter_opted_in(
+    preference_service: Any, outcomes: _Outcomes, addresses: list[str], channel: str
+) -> list[str]:
     """Return only the addresses that are opted IN to *channel*.
 
-    Opted-out addresses are dropped (so the provider never delivers to them) and,
-    when a suppressed-counter handle is supplied, counted. This filters EVERY
-    recipient — not just the first — closing the cc/bcc / multi-token opt-out bypass.
+    Opted-out addresses are dropped (so the provider never delivers to them) and
+    counted. This filters EVERY recipient — not just the first — closing the cc/bcc / multi-token opt-out bypass.
     """
     kept: list[str] = []
     for addr in addresses:
         if await preference_service.is_opted_in(addr, channel):
             kept.append(addr)
-        elif suppressed is not None:
-            suppressed.labels(channel=channel).inc()
+        else:
+            outcomes.count_suppressed()
     return kept
 
 
@@ -149,9 +160,7 @@ class DefaultEmailService:
             )
         if result is None:
             result = await _send_safely(self._provider, message)
-        # Diagnostic failure cannot change known provider acceptance into a retryable failure.
-        with contextlib.suppress(Exception):
-            self._outcomes.count(result)
+        self._outcomes.count(result)
         return result
 
     async def _prepare(self, message: EmailMessage) -> NotificationResult | None:
@@ -160,15 +169,9 @@ class DefaultEmailService:
         # ------------------------------------------------------------------
         if self._preference_service is not None:
             had_recipients = bool(message.to or message.cc or message.bcc)
-            message.to = await _filter_opted_in(
-                self._preference_service, self._outcomes.suppressed, message.to, "email"
-            )
-            message.cc = await _filter_opted_in(
-                self._preference_service, self._outcomes.suppressed, message.cc, "email"
-            )
-            message.bcc = await _filter_opted_in(
-                self._preference_service, self._outcomes.suppressed, message.bcc, "email"
-            )
+            message.to = await _filter_opted_in(self._preference_service, self._outcomes, message.to, "email")
+            message.cc = await _filter_opted_in(self._preference_service, self._outcomes, message.cc, "email")
+            message.bcc = await _filter_opted_in(self._preference_service, self._outcomes, message.bcc, "email")
             if had_recipients and not (message.to or message.cc or message.bcc):
                 # Every recipient opted out — suppress the whole send.
                 return NotificationResult(
@@ -207,8 +210,7 @@ class DefaultSmsService:
         if self._preference_service is not None and message.to:
             opted_in = await self._preference_service.is_opted_in(message.to, "sms")
             if not opted_in:
-                if self._outcomes.suppressed is not None:
-                    self._outcomes.suppressed.labels(channel="sms").inc()
+                self._outcomes.count_suppressed()
                 return NotificationResult(
                     id=message.id,
                     provider=getattr(self._provider, "name", "unknown"),
@@ -238,7 +240,7 @@ class DefaultPushService:
         # Per-token opt-out filtering (every device token, not just the first).
         if self._preference_service is not None and message.device_tokens:
             message.device_tokens = await _filter_opted_in(
-                self._preference_service, self._outcomes.suppressed, message.device_tokens, "push"
+                self._preference_service, self._outcomes, message.device_tokens, "push"
             )
             if not message.device_tokens:
                 return NotificationResult(

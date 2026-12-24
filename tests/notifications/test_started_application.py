@@ -19,8 +19,7 @@ from typing import Any
 
 import pytest
 
-from pyfly.container import service
-from pyfly.container.scanner import scan_package
+from pyfly.container import component, service
 from pyfly.context import ApplicationContext
 from pyfly.core import Config
 from pyfly.notifications import (
@@ -36,9 +35,12 @@ from pyfly.notifications import (
 from pyfly.notifications.preferences import InMemoryPreferenceService, NotificationPreferenceService
 from pyfly.notifications.template import Jinja2TemplateEngine
 from pyfly.observability.metrics import MetricsRegistry
+from pyfly.observability.ports import MetricsRecorder
 
 
-async def _started(*, scan: bool = False, **notifications: Any) -> ApplicationContext:
+async def _started(
+    *, own_preferences: bool = False, broken_recorder: bool = False, **notifications: Any
+) -> ApplicationContext:
     context = ApplicationContext(
         Config(
             {
@@ -49,8 +51,13 @@ async def _started(*, scan: bool = False, **notifications: Any) -> ApplicationCo
             }
         )
     )
-    if scan:
-        assert scan_package(__name__, context.container) == 1  # StoredPreferences
+    # Bound to their ports, as the scan of a package does.
+    if own_preferences:
+        context.container.register(StoredPreferences)
+        context.container.bind(NotificationPreferenceService, StoredPreferences)
+    if broken_recorder:
+        context.container.register(BrokenRecorder)
+        context.container.bind(MetricsRecorder, BrokenRecorder)
     await context.start()
     return context
 
@@ -83,7 +90,7 @@ class StoredPreferences(NotificationPreferenceService):
 
 
 async def test_the_preferences_of_the_application_are_asked() -> None:
-    context = await _started(scan=True)
+    context = await _started(own_preferences=True)
     try:
         result = await context.get_bean(DefaultEmailService).send(EmailMessage(to=["ana@example.test"], subject="s"))
     finally:
@@ -103,6 +110,42 @@ async def test_a_template_is_rendered_by_the_engine_the_configuration_names() ->
     finally:
         await context.stop()
     assert provider.sent[-1].body_html == "<p>Hello, Ana</p>"
+
+
+@component
+class BrokenRecorder(MetricsRecorder):
+    """A recorder whose counters fail when something is counted, such as one that writes to a disk that is full."""
+
+    def counter(self, name: str, description: str, labels: list[str] | None = None) -> Any:
+        return self
+
+    def histogram(self, name: str, description: str, labels: Any = None, buckets: Any = None) -> Any:
+        return self
+
+    def labels(self, **values: str) -> Any:
+        raise OSError("no space left")
+
+
+@pytest.mark.parametrize("opted_out", [False, True])
+async def test_a_message_that_left_is_reported_even_if_it_cannot_be_counted(opted_out: bool) -> None:
+    """send() raised after the message had gone, so an application that tries again sent it twice."""
+    context = await _started(broken_recorder=True, preference={"store": "memory"})
+    try:
+        if opted_out:
+            preferences = context.get_bean(InMemoryPreferenceService)
+            for recipient, channel in (("ana@example.test", "email"), ("+34600000000", "sms"), ("device-1", "push")):
+                preferences.opt_out(recipient, channel)
+        results = [
+            await context.get_bean(DefaultEmailService).send(EmailMessage(to=["ana@example.test"], subject="s")),
+            await context.get_bean(DefaultSmsService).send(SmsMessage(to="+34600000000", body="b")),
+            await context.get_bean(DefaultPushService).send(
+                PushMessage(device_tokens=["device-1"], title="t", body="b")
+            ),
+        ]
+    finally:
+        await context.stop()
+    expected = EmailStatus.SUPPRESSED if opted_out else EmailStatus.SENT
+    assert [result.status for result in results] == [expected] * 3
 
 
 async def test_the_sends_are_counted() -> None:
