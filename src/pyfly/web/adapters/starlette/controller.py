@@ -26,7 +26,7 @@ from starlette.routing import Route
 from pyfly.web.adapters.starlette.resolver import ParameterResolver
 from pyfly.web.adapters.starlette.view_response import dispatch_response
 from pyfly.web.openapi_metadata import RouteMetadata as RouteMetadata
-from pyfly.web.params import Body, Cookie, Header, PathVar, QueryParam, _Binding, inspect_binding
+from pyfly.web.params import Body, Cookie, Header, PathVar, QueryParam, declared_type, inspect_binding
 
 _MISSING = object()
 
@@ -48,16 +48,6 @@ def _static_handler(cls: type, name: str) -> Any:
     if isinstance(value, (staticmethod, classmethod)):
         return value.__func__
     return value if inspect.isfunction(value) else None
-
-
-def _schema_type(hint: Any) -> Any:
-    """Remove binding sentinels while preserving Pydantic's Annotated constraints."""
-    metadata = getattr(hint, "__metadata__", ())
-    if not metadata:
-        return hint
-    inner = typing.get_args(hint)[0]
-    constraints = tuple(item for item in metadata if not isinstance(item, _Binding))
-    return typing.Annotated[(inner, *constraints)] if constraints else inner
 
 
 async def _maybe_await(result: Any) -> Any:
@@ -178,7 +168,7 @@ class ControllerRegistrar:
                     location = {PathVar: "path", QueryParam: "query", Header: "header", Cookie: "cookie"}.get(binding)
                     if location is not None:
                         wire_name = name.replace("_", "-") if binding is Header else name
-                        parameter_types[location, wire_name] = _schema_type(hint)
+                        parameter_types[location, wire_name] = declared_type(hint)
 
                 # Extract return type
                 return_type = hints.get("return")
@@ -291,7 +281,7 @@ class ControllerRegistrar:
                 continue
             binding, inner_type, _validate = inspect_binding(hint)
             if binding is Body:
-                body_model = _schema_type(hint)
+                body_model = declared_type(hint)
                 continue
             location = {PathVar: "path", QueryParam: "query", Header: "header", Cookie: "cookie"}.get(binding)
             if location is None:

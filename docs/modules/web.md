@@ -457,7 +457,7 @@ async def list_orders(
   (`code="MISSING_PARAMETER"`), which maps to **HTTP 400** — it no longer silently binds
   `None`. To make a parameter optional, give it a default (`status: QueryParam[str] = None`)
   or annotate it `QueryParam[str | None]`.
-- The raw string value is automatically coerced to the annotated type `T`.
+- The text is converted to the annotated type `T` (see [Type Coercion](#type-coercion)); a list takes every repetition.
 
 > **Note:** a parameter is treated as *required* when it has no Python default **and** its
 > type does not admit `None`. The same rule applies to `Header[T]` and `Cookie[T]` below.
@@ -520,21 +520,49 @@ default or `Cookie[str | None]` to make it optional.
 
 ### Type Coercion
 
-The `ParameterResolver` automatically coerces string values from the HTTP request to the annotated inner type `T`:
+The value of a `PathVar`, `QueryParam`, `Header` or `Cookie` arrives as text, and the `ParameterResolver` converts it
+to the declared type `T`:
 
-| Target Type | Conversion                          |
-|-------------|-------------------------------------|
-| `str`       | Passed through unchanged            |
-| `int`       | `int(value)`                        |
-| `float`     | `float(value)`                      |
-| `bool`      | `bool(value)`                       |
-| `UUID`      | `UUID(value)`                       |
-| Any other   | `T(value)` -- calls the constructor |
+| Target type | Accepted text |
+|-------------|---------------|
+| `str` | Any text, unchanged |
+| `int`, `float`, `Decimal`, `UUID` | A number, or a UUID |
+| `bool` | `true`, `1`, `yes`, `on`, and `false`, `0`, `no`, `off`, in any case; an empty value is `False` |
+| `date`, `datetime` | ISO 8601, such as `2027-01-06` or `2027-01-06T10:30:00Z`; a bare number is refused |
+| An `Enum`, a `Literal` | One of its values |
+| `list[T]`, `set[T]`, `tuple[T, ...]` | The parameter once per item: `?id=1&id=2` |
+| A class of your own | Whatever its constructor accepts |
 
-The coercion is performed by the `_coerce()` method of `ParameterResolver`.
+`T | None` converts like `T`. A scalar that is repeated keeps its last value in the query string.
+
+Constraints are checked, item by item in a list, and are the ones the OpenAPI document shows:
+
+```python
+from typing import Annotated
+from pydantic import Field
+
+@get_mapping("/orders")
+async def list_orders(
+    self,
+    size: QueryParam[Annotated[int, Field(ge=1, le=100)]] = 20,
+    state: QueryParam[list[OrderState]] = None,
+) -> list[OrderResponse]: ...
+```
+
+| The value | Error | Status |
+|-----------|-------|--------|
+| Is not of the declared type | `InvalidRequestException`, `code="TYPE_CONVERSION_ERROR"`, with `context` naming the `parameter`, its `location` and the `expected` type | 400 |
+| Breaks a constraint | `ValidationException`, `code="VALIDATION_ERROR"`, with `context.errors` (`loc` is `["query", "size"]`) | 422 |
+
+Neither error repeats the value: it may be a token, and errors reach logs.
+
+**Upgrading to 26.12.01.** The value used to be passed to the type's constructor. `?flag=false` was therefore `True`,
+a `date` always failed, a list was split into letters, and constraints were documented but not checked. If a client
+relied on any text meaning `True`, send `true`. A request that breaks a declared constraint now gets 422.
 
 Source files:
 - `src/pyfly/web/params.py` -- binding type definitions
+- `src/pyfly/web/text_values.py` -- the conversion of text values
 - `src/pyfly/web/adapters/starlette/resolver.py` -- `ParameterResolver`
 
 ---
