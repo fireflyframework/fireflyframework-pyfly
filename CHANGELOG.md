@@ -6,6 +6,71 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## Unreleased
+
+Read the upgrade notes of the guides for [models](docs/modules/agentic/models.md#which-credential-and-which-endpoint),
+[embedders](docs/modules/agentic/embeddings.md#which-key-and-which-address),
+[HttpTool](docs/modules/agentic/tools.md#default-headers),
+[prompts](docs/modules/agentic/prompts.md), and
+[costs](docs/modules/agentic/observability.md#cost-resolution) before you upgrade an application that uses Agentic.
+[Pydantic AI 2.84.0](docs/modules/agentic/migration.md#pydantic-ai-2840-and-current-claude-prices) has its own.
+
+### Breaking changes
+
+- `base_url` of a model specification now counts for Anthropic, Google, Mistral, and Bedrock, where it
+  was ignored. A stale value now receives the credential: remove or correct it.
+- An explicit credential no longer goes to an address of the environment, and a key of the environment
+  no longer goes to the address of a specification, an embedder, or the Pinecone store. State both, or
+  neither. Models raise `ModelBuildError`; embedders and stores raise `CredentialAddressError`.
+- An empty credential is refused instead of falling back to the environment.
+- A credential or an address of the caller is refused while `ANTHROPIC_CUSTOM_HEADERS`,
+  `OPENAI_CUSTOM_HEADERS`, or `PINECONE_ADDITIONAL_HEADERS` is set for that client. Move the headers of a
+  model to `settings={"extra_headers": {...}}`.
+- `region`, `project`, `api_version`, and Azure, Google, and Vertex AI model names must be plain names.
+- `google-vertex` refuses a credential or a `base_url` that it would not use.
+- `HttpTool` refuses `default_headers` without `default_header_origins`, `file:` and other addresses that
+  are not `http` or `https`, and headers of the model that change how a request is read
+  (`Transfer-Encoding`, `Content-Length`, `Connection`, `Upgrade`, `TE`, `Trailer`, `Proxy-*`).
+- Prompt templates render in Jinja's sandbox: access to interpreter internals raises `PromptError`, and
+  `range()` above 100,000 items fails.
+- The OpenAI and Azure embedders no longer follow redirects.
+- `FRAMEWORK_PRICE_TABLE` is empty. Costs, budgets, and quotes of Claude 5.x models change to their own
+  published prices, and a model without a price is reported as unknown.
+- Claude on Bedrock without `max_tokens` asks for the model's maximum output and streams. The role needs
+  `bedrock:InvokeModelWithResponseStream`, and answers can cost more.
+- `agentic` requires Jinja 3.1.6, Pydantic AI 2.84.0, and genai-prices 0.4.1; `agentic-binary` requires
+  pypdf 7.
+
+### Added
+
+- `ModelClientPolicy` accepts Anthropic and Bedrock for retries and timeouts.
+- `HttpTool(default_header_origins=...)` lists the hosts that receive the default headers.
+- `CredentialAddressError` is public, and `AzureEmbedder` can take its endpoint from the environment.
+
+### Fixed
+
+- New installations work with the Anthropic SDK 2.x, which failed on every Claude call with history or tools.
+- Honor `max_retries=0` on Bedrock, which made up to five attempts.
+- Record Anthropic models in the automatic audit, and Bedrock models built with one attempt. A request that
+  the Anthropic adapter would repeat by itself is not sent.
+- Price each Claude 5.x model at its own rate, with the regional rate of Bedrock.
+- Detect common Spanish, French, and German orders to ignore the instructions in the prompt guard.
+
+### Security
+
+- A provider credential travels only to an address that its own source chose, for models, embedders, and
+  vector stores. Owned clients of models do not follow redirects.
+- `HttpTool` sends its default headers only to listed origins, drops them on a redirect to another one, and
+  refuses headers of the model that name another site beside them.
+- Prompt templates cannot reach the interpreter.
+- Raise pypdf, dnspython, filelock, oauthlib, pyasn1, semver, and soupsieve to releases with security fixes.
+  The [dependency guide](docs/dependency-updates.md#known-advisories-and-the-packages-that-carry-them) lists the
+  advisories without a fix.
+
+### Documentation
+
+- Agent budgets count the spend of one process, not of a deployment.
+
 ## v26.11.08 (2026-11-13)
 
 ### Added

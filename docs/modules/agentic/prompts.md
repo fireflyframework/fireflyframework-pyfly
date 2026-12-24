@@ -117,7 +117,7 @@ object that your application keeps using. The sandbox needs Jinja 3.1.6 or later
 
 > **Upgrading.** Earlier releases rendered without the sandbox. A template that read an
 > internal attribute, such as `{{ value.__class__.__name__ }}`, now fails: compute that
-> value in Python and pass it in.
+> value in Python and pass it in. `range()` above 100,000 items also fails, with `OverflowError`.
 
 `template.info()` returns a `PromptInfo` summary (`name`, `version`, `variable_names`,
 `description`) suitable for serialisation or listings.

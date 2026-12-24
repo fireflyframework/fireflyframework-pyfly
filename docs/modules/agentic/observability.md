@@ -541,7 +541,8 @@ model (`claude-opus-5-5`).
 > **Upgrading.** Earlier releases priced each Claude 5.x model as Claude 5: Opus 5.5 at 5/25 USD
 > per million tokens instead of 4/20, Fable 5.2 at 10/50 instead of 8/40, and Bedrock regional
 > profiles without their 10% premium. Recorded costs, budgets, and quotes change with this
-> release. A quote for `claude-opus-5` now has `source="genai_prices"`.
+> release. A quote for `claude-opus-5` now has `source="genai_prices"`. `FRAMEWORK_PRICE_TABLE` is
+> empty: code that reads its Claude 5 rows must use `quote_model_price()`.
 
 **Model identity is provider-agnostic.** Pricing keys off
 `get_model_identifier(model)` (`model_utils`), which normalises both
