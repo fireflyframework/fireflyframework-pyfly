@@ -1,15 +1,30 @@
 # Copyright 2026 Firefly Software Foundation.
 # Licensed under the Apache License, Version 2.0.
-"""WebhookProcessor — main entry point that listeners delegate to."""
+"""WebhookProcessor — main entry point that listeners delegate to.
+
+**An event is remembered once it was handled**, never before: when a listener fails, :meth:`WebhookProcessor.process`
+raises :class:`WebhookListenerError`, the endpoint answers an error, and the provider's next delivery runs the
+listeners that failed (the ones that succeeded are remembered one by one). A listener that overrides
+:meth:`~pyfly.webhooks.event_listener.AbstractWebhookEventListener.on_error` takes charge of its own failures.
+
+**Duplicates.** Within a process a duplicate waits for the delivery being handled. Across processes a store that can
+claim events (:class:`~pyfly.webhooks.event_listener.WebhookClaimStore`, the Redis one) refuses it with
+:class:`WebhookInProgressError`, so the provider tries again later. Delivery is at least once: a process that dies
+between the listener's work and the store's write has the event handled again.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
+from collections.abc import AsyncIterator
 
 from pyfly.webhooks.event_listener import (
     AbstractWebhookEventListener,
     InMemoryWebhookEventStore,
+    WebhookClaimStore,
     WebhookEvent,
     WebhookEventStore,
 )
@@ -18,8 +33,16 @@ from pyfly.webhooks.signature import SignatureValidator
 _logger = logging.getLogger(__name__)
 
 
+class WebhookListenerError(RuntimeError):
+    """A listener could not handle an event: answer the provider with an error, so that it sends the event again."""
+
+
+class WebhookInProgressError(RuntimeError):
+    """Another process is handling the event now: answer with an error, so that the provider asks again later."""
+
+
 class WebhookProcessor:
-    """Validates, dedupes and dispatches inbound webhook events."""
+    """Validates, dedupes and dispatches inbound webhook events (see the module documentation)."""
 
     def __init__(
         self,
@@ -37,6 +60,7 @@ class WebhookProcessor:
             self._listeners.setdefault(listener.source, []).append(listener)
         self._validators = signature_validators or {}
         self._store = event_store or InMemoryWebhookEventStore()
+        self._in_flight: dict[str, tuple[asyncio.Lock, int]] = {}
 
     def register(self, listener: AbstractWebhookEventListener) -> None:
         self._listeners.setdefault(listener.source, []).append(listener)
@@ -53,6 +77,11 @@ class WebhookProcessor:
         signature_header: str = "X-Signature",
         idempotency_header: str = "X-Idempotency-Key",
     ) -> WebhookEvent:
+        """Verify, dedupe and dispatch one delivery.
+
+        Raises ``ValueError`` for a request that is not acceptable, :class:`WebhookListenerError` when a listener
+        failed and :class:`WebhookInProgressError` when another process is handling the event: answer the last two
+        with a server error (5xx), so that the provider sends the event again."""
         if len(raw_body) > self._max_body_bytes:
             raise ValueError("Webhook body exceeds configured limit")
         normalized: dict[str, str] = {}
@@ -87,16 +116,72 @@ class WebhookProcessor:
             idempotency_key=normalized.get(idempotency_header.lower()),
         )
 
-        if event.idempotency_key:
-            if await self._store.already_processed(event.idempotency_key):
-                _logger.info("duplicate webhook ignored: %s", event.idempotency_key)
+        if not event.idempotency_key:
+            await self._dispatch(event, None)
+            return event
+        key = event.idempotency_key
+        async with self._alone_in_process(key):
+            if await self._store.already_processed(key):
+                _logger.info("duplicate webhook ignored: %s", key)
                 return event
-            await self._store.remember(event.idempotency_key)
-
-        for listener in self._listeners.get(source, []):
-            try:
-                await listener.handle(event)
-            except Exception as exc:  # noqa: BLE001
-                _logger.error("webhook listener %s failed: %s", listener.source, exc)
-                await listener.on_error(event, exc)
+            async with self._claimed(key) as shared:
+                if shared and await self._store.already_processed(key):
+                    return event  # another process handled it between the check and the claim
+                await self._dispatch(event, key)
+                await self._store.remember(key)
         return event
+
+    async def _dispatch(self, event: WebhookEvent, key: str | None) -> None:
+        """Run the source's listeners, each on its own; raise when one failed and nobody took charge of it."""
+        failure: BaseException | None = None
+        done: list[str] = []
+        for position, listener in enumerate(self._listeners.get(event.source, [])):
+            kind = type(listener)
+            own_key = f"{key}#{position}:{kind.__module__}.{kind.__qualname__}"
+            if key is not None and await self._store.already_processed(own_key):
+                continue  # it handled this event in a delivery another listener failed
+            try:
+                try:
+                    await listener.handle(event)
+                except Exception as error:  # noqa: BLE001 — the listener's on_error decides what it means
+                    _logger.error("webhook listener %s failed: %s", listener.source, error)
+                    await listener.on_error(event, error)
+            except Exception as error:  # noqa: BLE001 — reported once the other listeners ran
+                failure = failure or error
+            else:
+                done.append(own_key)
+        if failure is None:
+            return
+        if key is not None:
+            for own_key in done:
+                await self._store.remember(own_key)
+        raise WebhookListenerError(f"A listener of webhook source '{event.source}' failed") from failure
+
+    @contextlib.asynccontextmanager
+    async def _alone_in_process(self, key: str) -> AsyncIterator[None]:
+        """Handle one delivery of *key* at a time in this process: a duplicate waits and then finds it handled."""
+        lock, waiting = self._in_flight.get(key, (asyncio.Lock(), 0))
+        self._in_flight[key] = (lock, waiting + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            lock, waiting = self._in_flight[key]
+            if waiting == 1:
+                del self._in_flight[key]
+            else:
+                self._in_flight[key] = (lock, waiting - 1)
+
+    @contextlib.asynccontextmanager
+    async def _claimed(self, key: str) -> AsyncIterator[bool]:
+        """Hold the store's claim on *key* meanwhile; gives whether the store can claim events at all."""
+        store = self._store
+        if not isinstance(store, WebhookClaimStore):
+            yield False
+            return
+        if not await store.claim(key):
+            raise WebhookInProgressError("Another process is handling this webhook event")
+        try:
+            yield True
+        finally:
+            await store.release(key)

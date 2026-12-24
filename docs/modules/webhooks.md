@@ -33,8 +33,40 @@ await processor.process(
 )
 ```
 
-Failed listeners log a warning and trigger `listener.on_error()`;
-duplicate events (same `X-Idempotency-Key`) are silently ignored.
+An event is remembered once it was handled, so a duplicate (the same `X-Idempotency-Key`)
+is ignored, and an event that failed is handled when the provider sends it again.
+
+### When a listener fails
+
+The other listeners of the source still run. Then `process()` raises `WebhookListenerError`: answer the provider
+with a server error (5xx), so that it sends the event again. The next delivery runs only the listeners that failed.
+
+```python
+from pyfly.webhooks import WebhookInProgressError, WebhookListenerError
+
+try:
+    await processor.process(source="stripe", raw_body=raw, headers=headers)
+except (WebhookListenerError, WebhookInProgressError):
+    return Response(status_code=503)   # not handled: the provider tries again
+except ValueError:
+    return Response(status_code=400)   # not acceptable: bad signature, too large, no validator
+return Response(status_code=204)
+```
+
+A listener that keeps its failed events itself overrides `on_error()`. When the override returns, the event is
+settled for that listener and a new delivery does not run it again; when it raises, the provider is asked for a new
+delivery. An override that only logs therefore gives the event up: raise the error after logging it instead.
+
+```python
+class StripeListener(AbstractWebhookEventListener):
+    source = "stripe"
+
+    async def on_error(self, event: WebhookEvent, error: BaseException) -> None:
+        await self.failed_events.save(event)   # ours from now on
+```
+
+Delivery is at least once. A process that dies after the listener's work and before the event is remembered has it
+handled again, so make a listener's effects repeatable.
 
 ## Idempotency providers (SP-6)
 
@@ -64,6 +96,7 @@ pyfly:
       redis:
         url: redis://localhost:6379/0
       ttl-seconds: 86400
+      claim-seconds: 300
 ```
 
 ### Configuration keys
@@ -74,12 +107,14 @@ pyfly:
 | `pyfly.webhooks.idempotency.provider` | `in-memory` \| `redis` | `in-memory` | Idempotency store backend |
 | `pyfly.webhooks.idempotency.redis.url` | `str` | `redis://localhost:6379/0` | Redis connection URL (redis provider only) |
 | `pyfly.webhooks.idempotency.ttl-seconds` | `int` | `86400` | Seconds before an idempotency key expires (redis provider only) |
+| `pyfly.webhooks.idempotency.claim-seconds` | `int` | `300` | Longest time a process may hold an event it is handling (redis provider only) |
 
-> **Note on atomicity.** `RedisWebhookEventStore` performs
-> `already_processed` + `remember` as two separate calls (non-atomic). For
-> most workloads this is acceptable — duplicate delivery is rare and the
-> window is negligible. If strict once-exactly semantics are required, wrap
-> both calls in a distributed lock.
+**Duplicates that arrive at the same time.** In one process the second waits for the first. Across processes the
+Redis store claims the event while it is handled, and `process()` raises `WebhookInProgressError` for the duplicate:
+answer with a server error, and the provider asks again later. A claim expires after `claim-seconds`, so set it above
+the time your slowest listener takes. A store of your own takes part when it also implements `WebhookClaimStore`
+(`claim` and `release`); with `already_processed` and `remember` alone, two processes may handle one event at the
+same time.
 
 ## Signature validators (SP-6)
 
@@ -104,13 +139,11 @@ or pass them at construction time via `signature_validators={"source": validator
 
 #### `NoOpSignatureValidator`
 
-Accepts every request regardless of the signature value. This is the
-**default** when no validator is registered for a source.
+Accepts every request regardless of the signature value. Register it explicitly, and only for a source something
+else authenticates: a source with no validator is refused.
 
-> **Security note.** `NoOpSignatureValidator` is intentionally permissive for
-> development and testing. Configure a real validator (e.g.
-> `HmacSignatureValidator`) for every source in production — an unconfigured
-> source accepts forged requests.
+> **Security note.** `NoOpSignatureValidator` accepts forged requests. Configure a real validator (such as
+> `HmacSignatureValidator`) for every source that anyone can reach.
 
 #### `HmacSignatureValidator`
 
@@ -200,4 +233,8 @@ business deduplication belong in the application.
 
 ### Upgrading to 26.12.01
 
+- `process()` used to return normally when a listener failed, and remembered the event first, so a new delivery was
+  ignored and the event was lost. It now raises `WebhookListenerError` unless the listener overrides `on_error()`.
+  Answer it with a server error, as in [When a listener fails](#when-a-listener-fails).
+- `process()` raises `WebhookInProgressError` when another process is handling the event (Redis store).
 - `TwilioSignatureValidator.is_valid()` refuses a URL with `bodySHA256` unless it gets the `body` too.

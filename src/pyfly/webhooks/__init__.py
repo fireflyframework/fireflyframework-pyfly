@@ -7,10 +7,11 @@ from __future__ import annotations
 from pyfly.webhooks.event_listener import (
     AbstractWebhookEventListener,
     InMemoryWebhookEventStore,
+    WebhookClaimStore,
     WebhookEvent,
     WebhookEventStore,
 )
-from pyfly.webhooks.processor import WebhookProcessor
+from pyfly.webhooks.processor import WebhookInProgressError, WebhookListenerError, WebhookProcessor
 from pyfly.webhooks.redis_event_store import RedisWebhookEventStore
 from pyfly.webhooks.signature import (
     GitHubSignatureValidator,
@@ -31,7 +32,10 @@ __all__ = [
     "SignatureValidator",
     "StripeSignatureValidator",
     "TwilioSignatureValidator",
+    "WebhookClaimStore",
     "WebhookEvent",
     "WebhookEventStore",
+    "WebhookInProgressError",
+    "WebhookListenerError",
     "WebhookProcessor",
 ]

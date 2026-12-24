@@ -26,8 +26,24 @@ class WebhookEvent:
 
 @runtime_checkable
 class WebhookEventStore(Protocol):
+    """Which events were handled. The keys the processor passes start with the event's source."""
+
     async def already_processed(self, idempotency_key: str) -> bool: ...
     async def remember(self, idempotency_key: str) -> None: ...
+
+
+@runtime_checkable
+class WebhookClaimStore(Protocol):
+    """A :class:`WebhookEventStore` that several processes share may also say which events one of them is handling
+    now, so that a duplicate another process receives meanwhile is not handled at the same time."""
+
+    async def claim(self, idempotency_key: str) -> bool:
+        """Take the event for this process, for a limited time; ``False`` when another one holds it."""
+        ...
+
+    async def release(self, idempotency_key: str) -> None:
+        """Give up a claim this process took."""
+        ...
 
 
 class InMemoryWebhookEventStore:
@@ -54,5 +70,8 @@ class AbstractWebhookEventListener(ABC):
     async def handle(self, event: WebhookEvent) -> None: ...
 
     async def on_error(self, event: WebhookEvent, error: BaseException) -> None:
-        # Default: no-op. Subclasses can override to log / DLQ.
-        return None
+        """Take charge of an event :meth:`handle` failed on: keep it for later, or compensate it.
+
+        An override that returns settles the event for this listener, and a new delivery does not run it again.
+        Raise from it to ask the provider for a new delivery, which is what happens when it is not overridden."""
+        raise error

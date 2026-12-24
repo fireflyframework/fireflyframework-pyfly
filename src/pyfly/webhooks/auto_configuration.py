@@ -26,7 +26,9 @@ class WebhooksAutoConfiguration:
           backed by a ``redis.asyncio`` client built from
           ``pyfly.webhooks.idempotency.redis.url`` (default ``redis://localhost:6379/0``)
           with a TTL of ``pyfly.webhooks.idempotency.ttl-seconds`` seconds
-          (default ``86400``).  Requires the ``redis`` extra (``redis[asyncio]``).
+          (default ``86400``); an event being handled is claimed for at most
+          ``pyfly.webhooks.idempotency.claim-seconds`` (default ``300``).
+          Requires the ``redis`` extra (``redis[asyncio]``).
         """
         provider = str(config.get("pyfly.webhooks.idempotency.provider", "in-memory"))
 
@@ -45,7 +47,8 @@ class WebhooksAutoConfiguration:
             redis_url = str(config.get("pyfly.webhooks.idempotency.redis.url", "redis://localhost:6379/0"))
             ttl = int(str(config.get("pyfly.webhooks.idempotency.ttl-seconds", "86400")))
             client = aioredis.from_url(redis_url)
-            return RedisWebhookEventStore(client, ttl_seconds=ttl)
+            claim = int(str(config.get("pyfly.webhooks.idempotency.claim-seconds", "300")))
+            return RedisWebhookEventStore(client, ttl_seconds=ttl, claim_seconds=claim)
 
         # Default: in-memory (no extra dependencies)
         return InMemoryWebhookEventStore()
