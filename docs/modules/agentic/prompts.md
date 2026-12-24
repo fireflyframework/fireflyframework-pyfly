@@ -110,6 +110,11 @@ touch, not how long it runs or how much text it produces, so review a template b
 publish it, and pass text from users or documents as a **variable**, never as part of the
 template.
 
+A template can call the public methods of its variables and change them. Pass plain data
+(text, numbers, copies of lists and dictionaries), never a service, a database record, or an
+object that your application keeps using. The sandbox needs Jinja 3.1.6 or later, which the
+`agentic` extra requires: earlier releases have published ways out of it.
+
 > **Upgrading.** Earlier releases rendered without the sandbox. A template that read an
 > internal attribute, such as `{{ value.__class__.__name__ }}`, now fails: compute that
 > value in Python and pass it in.

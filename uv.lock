@@ -6995,7 +6995,7 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'idp-keycloak'", specifier = ">=0.28.1" },
     { name = "httpx", marker = "extra == 'oauth2-client'", specifier = ">=0.28.1" },
     { name = "hypercorn", marker = "extra == 'hypercorn'", specifier = ">=0.18.0" },
-    { name = "jinja2", marker = "extra == 'agentic'", specifier = ">=3.1.0" },
+    { name = "jinja2", marker = "extra == 'agentic'", specifier = ">=3.1.6" },
     { name = "jinja2", marker = "extra == 'cli'", specifier = ">=3.1.6" },
     { name = "jinja2", marker = "extra == 'notifications'", specifier = ">=3.1.6" },
     { name = "jinja2", marker = "extra == 'templates'", specifier = ">=3.1.6" },

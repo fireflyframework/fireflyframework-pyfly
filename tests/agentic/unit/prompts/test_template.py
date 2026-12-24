@@ -16,10 +16,12 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
 import yaml
+from packaging.requirements import Requirement
 
 from pyfly.agentic import PromptError
 from pyfly.agentic.prompts.template import Prompt, PromptTemplate
@@ -84,3 +86,11 @@ def test_ordinary_template_features_are_unchanged():
         tools={"search": 1, "read": 2}, role=" judge ", score=2.25, person=Person()
     )
     assert rendered.system == "search, read - JUDGE 002.2 Ada"
+
+
+def test_no_extra_allows_a_jinja_whose_sandbox_has_known_escapes():
+    pyproject = tomllib.loads((Path(__file__).parents[4] / "pyproject.toml").read_text(encoding="utf-8"))
+    extras = pyproject["project"]["optional-dependencies"]
+    declared = {name: Requirement(entry) for name, entries in extras.items() for entry in entries if "jinja2" in entry}
+    assert "agentic" in declared
+    assert [name for name, requirement in declared.items() if requirement.specifier.contains("3.1.5")] == []
