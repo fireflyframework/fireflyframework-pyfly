@@ -21,7 +21,7 @@ pyfly:
   eventsourcing:
     enabled: true
   cache:
-    provider: in-memory
+    provider: memory
   feature-flags:
     enabled: true
     flags:

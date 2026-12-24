@@ -84,6 +84,8 @@ jobs:
           --cov=src/pyfly --cov-report=term-missing --cov-report=xml
       - name: Native Agentic book companion
         run: PYTHONPATH=samples/agentic-book/src uv run pytest samples/agentic-book/tests -q
+      - name: Lumen sample
+        run: PYTHONPATH=samples/lumen/src uv run pytest samples/lumen/tests -q
       - name: Upload coverage
         if: matrix.python-version == '3.13'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
