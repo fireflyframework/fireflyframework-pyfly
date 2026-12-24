@@ -337,7 +337,7 @@ Third-party packages can register their own auto-configurations by adding entrie
 my-addon = "my_package.auto_configuration:MyAutoConfiguration"
 ```
 
-**The practical workflow:** During development, install `uv add "pyfly[full]"` (or `pip install pyfly[full]`) and everything auto-wires. In production Docker images, install only the extras you need (e.g., `pyfly[web,data-relational,cache]`) and the discovered auto-configurations bind exactly those adapters. You can always override any auto-configured adapter with explicit `provider` settings in `pyfly.yaml` or by registering your own bean.
+**The practical workflow:** During development, install the `full` extra and everything auto-wires. Take it from the GitHub release, as in [Installation](#installation): the package called `pyfly` on PyPI is another project. In production Docker images, install only the extras you need (e.g., `pyfly[web,data-relational,cache]`) and the discovered auto-configurations bind exactly those adapters. You can always override any auto-configured adapter with explicit `provider` settings in `pyfly.yaml` or by registering your own bean.
 
 ---
 

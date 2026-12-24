@@ -442,6 +442,16 @@ def native_release_wheel_url() -> str:
     )
 
 
+def _extras(archetype: str, features: list[str]) -> list[str]:
+    """The extras of pyfly a project with *features* depends on."""
+    extras = list(features)
+    if "web" in features and "fastapi" in features:
+        extras = ["web-fastapi", *(feature for feature in features if feature not in ("web", "fastapi"))]
+    if archetype == "web" and "templates" not in extras:
+        extras.append("templates")
+    return extras
+
+
 def _build_context(
     name: str, archetype: str, features: list[str], package_name: str | None = None
 ) -> dict[str, object]:
@@ -452,7 +462,8 @@ def _build_context(
         "package_name": package_name,
         "archetype": archetype,
         "features": features,
-        "release_wheel_url": native_release_wheel_url() if "agentic" in features else "",
+        "extras": _extras(archetype, features),
+        "release_wheel_url": native_release_wheel_url(),
         "has_web": "web" in features,
         "has_data": "data-relational" in features,
         "has_mongodb": "data-document" in features,

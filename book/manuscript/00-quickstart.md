@@ -71,9 +71,12 @@ That command creates a `lumen/` folder, a `pyproject.toml`, a `pyfly.yaml`, and 
 ```bash
 mkdir lumen && cd lumen
 uv init --package --name lumen
-uv add "pyfly[cli,web,data-relational]" "pydantic>=2.5"
+uv add "pyfly[cli,web,data-relational] @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/download/v26.11.08/pyfly-26.11.8-py3-none-any.whl"
+uv add "pydantic>=2.5"
 uv add --dev "pytest>=8" "pytest-asyncio>=0.24" "httpx>=0.27"
 ```
+
+PyFly is published as a [GitHub release](https://github.com/fireflyframework/fireflyframework-pyfly/releases), so the first command names its wheel: the package called `pyfly` on PyPI is another project. Later on, `uv add "pyfly[cache]"` keeps that source and adds an extra to it.
 
 The three PyFly extras you just added map to the three things Lumen needs: `cli` brings the `pyfly` command itself, `web` brings the ASGI server, and `data-relational` brings SQLAlchemy 2 (async) plus `aiosqlite` so we can persist to a SQLite file with no external database to install.
 
