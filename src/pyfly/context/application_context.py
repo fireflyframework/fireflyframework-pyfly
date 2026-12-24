@@ -372,6 +372,17 @@ class ApplicationContext:
                 reason=str(exc),
             ) from exc
 
+    def _refuse_unresolvable(self, cls: type, error: BeanCreationException) -> None:
+        """Raise *error*, which keeps the singleton *cls* from being built: its listeners, jobs and endpoints would
+        be missing from an application that says it runs. ``pyfly.context.allow-unresolvable-beans`` starts
+        without it instead, with a warning."""
+        from pyfly.config.properties.data import parse_bool
+
+        key = "pyfly.context.allow-unresolvable-beans"
+        if not parse_bool(self._config.get(key) or False, key):
+            raise error
+        logger.warning("bean_not_created", extra={"bean": cls.__name__, "reason": str(error)})
+
     async def _do_start(self) -> None:
         """Internal startup logic."""
         # A RESTART MUST REPRODUCE A COLD START.
@@ -462,8 +473,12 @@ class ApplicationContext:
             if reg.scope == Scope.SINGLETON and reg.instance is None and not getattr(cls, "__pyfly_lazy__", False):
                 try:
                     self._container.resolve(cls)
+                except NoUniqueBeanError as exc:
+                    if exc.bean_type is not cls or exc.required_by is not None:
+                        self._refuse_unresolvable(cls, exc)
+                    # Otherwise several beans share the type: asking for it alone is ambiguous, they are not broken.
                 except BeanCreationException as exc:
-                    logger.debug("deferred_bean_resolution", extra={"bean": cls.__name__, "reason": str(exc)})
+                    self._refuse_unresolvable(cls, exc)
 
         # 5. Run post-processors and lifecycle hooks.
         #

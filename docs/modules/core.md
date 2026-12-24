@@ -228,6 +228,9 @@ except BeanCreationException as e:
 This ensures you detect infrastructure problems at deploy time, not when the first
 request hits a broken adapter at runtime.
 
+A singleton whose dependencies cannot be resolved stops the start as well (see
+[Beans that cannot be built](dependency-injection.md#beans-that-cannot-be-built)).
+
 ### Properties
 
 | Property | Type | Description |

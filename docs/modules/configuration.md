@@ -1120,6 +1120,12 @@ Every key can be overridden in your config file or via environment variables.
 | `pyfly.app.version` | `"0.1.0"` | Application version string. |
 | `pyfly.app.description` | `""` | Human-readable application description. |
 
+### Context Defaults
+
+| Key | Default | Description |
+|---|---|---|
+| `pyfly.context.allow-unresolvable-beans` | `false` | Start without the singletons that cannot be built, with a warning for each, instead of failing. |
+
 ### Profiles Defaults
 
 | Key | Default | Description |
