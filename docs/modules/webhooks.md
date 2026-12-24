@@ -98,6 +98,13 @@ processor.register_event_id("internal-gateway", lambda event: event.headers.get(
 
 `event.headers` finds a header whatever its case.
 
+### Knowing that a delivery was ignored
+
+`process()` returns the event of a duplicate too, with `event.duplicate` true, and no listener ran for it. The counter
+`pyfly_webhooks_duplicates_total` counts them by `source` and by what told them (`told_by` is `id` or `body`). Watch
+`told_by="body"` for a new source: if it grows, the source sends equal bodies for different events, and needs a
+function that tells them apart.
+
 ## Idempotency providers (SP-6)
 
 The processor deduplicates events by idempotency key using a pluggable
@@ -269,7 +276,8 @@ business deduplication belong in the application.
   An override that keeps the event but returns nothing gets it again: return `True` from it.
 - Answer `WebhookListenerError` with a server error, as in [When a listener fails](#when-a-listener-fails).
   `process()` also raises `WebhookInProgressError` when another process is handling the event (Redis store).
-- Duplicates were told by the `X-Idempotency-Key` header alone. They are now told by the signed content (see
+- Duplicates were told by the `X-Idempotency-Key` header alone, so a source that sends no such header had no duplicate
+  check at all. They are now told by the signed content, for every source (see
   [What makes two deliveries one event](#what-makes-two-deliveries-one-event)). If a source sends equal bodies for
   different events, register the function that tells them apart before you upgrade, or the second one is ignored.
 - The keys a `WebhookEventStore` receives have a new form, `<source>:<digest>`. Keys remembered before the upgrade are

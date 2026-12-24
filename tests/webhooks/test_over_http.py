@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 from typing import Any
 
 import pytest
@@ -26,6 +27,7 @@ from starlette.testclient import TestClient
 from pyfly.container import rest_controller, service
 from pyfly.context import ApplicationContext
 from pyfly.core import Config
+from pyfly.observability.metrics import MetricsRegistry
 from pyfly.web import Body, post_mapping, request_mapping
 from pyfly.web.adapters.starlette import create_app
 from pyfly.webhooks import (
@@ -60,8 +62,8 @@ class Hooks:
 
     @post_mapping("/gateway")
     async def gateway(self, body: Body[bytes], request: Request) -> dict[str, bool]:
-        await self._processor.process(source="gateway", raw_body=body, headers=request.headers)
-        return {"received": True}
+        event = await self._processor.process(source="gateway", raw_body=body, headers=request.headers)
+        return {"duplicate": event.duplicate}
 
 
 @pytest.fixture
@@ -89,8 +91,8 @@ async def test_events_with_equal_bodies_are_told_apart_by_the_header_the_guide_n
     processor = context.get_bean(WebhookProcessor)
     processor.register_validator("gateway", NoOpSignatureValidator())
     processor.register_event_id("gateway", lambda event: event.headers.get("X-Event-Id"))
-    for number in ("1", "2", "2"):
-        assert _post(context, b'{"type":"ping"}', X_Event_Id=number).status_code == 200
+    answers = [_post(context, b'{"type":"ping"}', X_Event_Id=number).json() for number in ("1", "2", "2")]
+    assert [answer["duplicate"] for answer in answers] == [False, False, True]
     assert len(context.get_bean(Received).events) == 2
 
 
@@ -101,3 +103,19 @@ async def test_a_listener_finds_a_header_whatever_its_case(context: ApplicationC
     assert event.headers["X-Trace"] == event.headers["x-trace"] == event.headers.get("X-TRACE") == "t-1"
     assert "X-Trace" in event.headers and event.headers.get("X-Other") is None
     assert dict(event.headers)["x-trace"] == "t-1"  # as the server named it
+
+
+async def test_an_ignored_event_does_not_look_like_a_handled_one(
+    context: ApplicationContext, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A source that sends equal bodies for different events loses the second one until it names an identifier."""
+    context.get_bean(WebhookProcessor).register_validator("gateway", HmacSignatureValidator(SECRET))
+    ignored = context.get_bean(MetricsRegistry).counter(
+        "pyfly_webhooks_duplicates_total", "", labels=["source", "told_by"]
+    )
+    before = ignored.labels(source="gateway", told_by="body")._value.get()  # noqa: SLF001
+    with caplog.at_level(logging.WARNING):
+        answers = [_post(context, b'{"type":"ping"}').json() for _ in range(2)]
+    assert answers == [{"duplicate": False}, {"duplicate": True}]
+    assert ignored.labels(source="gateway", told_by="body")._value.get() == before + 1  # noqa: SLF001
+    assert "event_ids" in caplog.text

@@ -33,6 +33,8 @@ class WebhookHeaders(dict[str, str]):
 
 @dataclass
 class WebhookEvent:
+    """One delivery. *duplicate* is true when it was ignored, because its event was handled before."""
+
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     source: str = ""
     event_type: str = ""
@@ -41,6 +43,7 @@ class WebhookEvent:
     raw_body: bytes = b""
     received_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     idempotency_key: str | None = None
+    duplicate: bool = False
 
     def __post_init__(self) -> None:
         self.headers = WebhookHeaders(self.headers)

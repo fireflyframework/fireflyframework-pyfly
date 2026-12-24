@@ -8,6 +8,7 @@ from pyfly.config.auto import unknown_provider
 from pyfly.container.bean import bean
 from pyfly.context.conditions import auto_configuration, conditional_on_missing_bean, conditional_on_property
 from pyfly.core.config import Config
+from pyfly.observability.ports import MetricsRecorder
 from pyfly.webhooks.event_listener import InMemoryWebhookEventStore, WebhookEventStore
 from pyfly.webhooks.processor import WebhookProcessor
 
@@ -58,5 +59,5 @@ class WebhooksAutoConfiguration:
         return InMemoryWebhookEventStore()
 
     @bean
-    def webhook_processor(self, store: WebhookEventStore) -> WebhookProcessor:
-        return WebhookProcessor(event_store=store)
+    def webhook_processor(self, store: WebhookEventStore, metrics: MetricsRecorder | None = None) -> WebhookProcessor:
+        return WebhookProcessor(event_store=store, metrics=metrics)

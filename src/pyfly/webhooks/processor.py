@@ -21,8 +21,10 @@ import hashlib
 import json
 import logging
 from collections.abc import AsyncIterator, Callable, Mapping
+from typing import Any
 
 from pyfly.data.transaction.template import shielded
+from pyfly.observability.ports import MetricsRecorder
 from pyfly.webhooks.event_listener import (
     AbstractWebhookEventListener,
     InMemoryWebhookEventStore,
@@ -69,6 +71,7 @@ class WebhookProcessor:
         event_store: WebhookEventStore | None = None,
         max_body_bytes: int = 1024 * 1024,
         event_ids: Mapping[str, EventIdReader] | None = None,
+        metrics: MetricsRecorder | None = None,
     ) -> None:
         if max_body_bytes < 1:
             raise ValueError("max_body_bytes must be positive")
@@ -80,6 +83,13 @@ class WebhookProcessor:
         self._store = event_store or InMemoryWebhookEventStore()
         self._event_ids: dict[str, EventIdReader] = dict(event_ids or {})
         self._in_flight: dict[str, tuple[asyncio.Lock, int]] = {}
+        self._duplicates: Any = None
+        if metrics is not None:
+            self._duplicates = metrics.counter(
+                "pyfly_webhooks_duplicates_total",
+                "Webhook deliveries ignored because their event was handled before",
+                labels=["source", "told_by"],
+            )
 
     def register(self, listener: AbstractWebhookEventListener) -> None:
         self._listeners.setdefault(listener.source, []).append(listener)
@@ -100,7 +110,8 @@ class WebhookProcessor:
         signature_header: str = "X-Signature",
         idempotency_header: str = "X-Idempotency-Key",
     ) -> WebhookEvent:
-        """Verify, dedupe and dispatch one delivery. The value of *idempotency_header* is given to the listeners as
+        """Verify, dedupe and dispatch one delivery, and give its event: ``event.duplicate`` is true when it was
+        ignored, because it was handled before. The value of *idempotency_header* is given to the listeners as
         ``event.idempotency_key``, when no function reads the source's identifiers; it is not signed, and does not
         decide what is a duplicate.
 
@@ -150,17 +161,29 @@ class WebhookProcessor:
         key = _event_key(source, identifier, raw_body)
         async with self._alone_in_process(key):
             if await self._store.already_processed(key):
-                if identifier is None:
-                    # Usually a second delivery. A source that sends equal bodies for different events needs event_ids.
-                    _logger.warning("webhook ignored: source %s sent this body before (%s)", source, key)
-                else:
-                    _logger.info("duplicate webhook ignored: %s", key)
-                return event
+                return self._ignored(event, key, told_by="body" if identifier is None else "id")
             async with self._claimed(key) as shared:
                 if shared and await self._store.already_processed(key):
-                    return event  # another process handled it between the check and the claim
+                    # another process handled it between the check and the claim
+                    return self._ignored(event, key, told_by="body" if identifier is None else "id")
                 await self._dispatch(event, key)
                 await shielded(self._store.remember(key))
+        return event
+
+    def _ignored(self, event: WebhookEvent, key: str, *, told_by: str) -> WebhookEvent:
+        """Mark, count and log a delivery whose event was handled before."""
+        event.duplicate = True
+        if self._duplicates is not None:
+            self._duplicates.labels(source=event.source, told_by=told_by).inc()
+        if told_by == "id":
+            _logger.info("duplicate webhook ignored: %s", key)
+        else:
+            _logger.warning(
+                "webhook ignored: source %s sent this body before (%s). If it sends equal bodies for different events, "
+                "name what tells them apart with event_ids",
+                event.source,
+                key,
+            )
         return event
 
     async def _dispatch(self, event: WebhookEvent, key: str) -> None:
