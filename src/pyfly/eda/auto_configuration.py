@@ -441,6 +441,7 @@ class EdaAutoConfiguration:
             "retention": settings.retention,
             "start_position": settings.start_position,
             "dead_letter_store": dead_letter_store,
+            "unmatched_events": settings.unmatched_events,
         }
         channel = str(config.get("pyfly.eda.postgres.channel", "pyfly_eda") or "pyfly_eda")
         if kind == "mongo":

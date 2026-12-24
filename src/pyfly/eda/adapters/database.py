@@ -58,6 +58,7 @@ from pyfly.eda.outbox import (
     SqlOutboxStore,
     StartPosition,
     Subscription,
+    UnmatchedEvents,
     describe_error,
 )
 from pyfly.eda.ports.outbound import EventHandler
@@ -258,8 +259,8 @@ class DatabaseEventBus(AuditRecordingSupport):
     - *settings*: the listener container settings (``pyfly.eda.listener.*``: the retry policy, whether and
       how a handler runs in a unit of work, the shutdown timeout); *retry* overrides the retry policy, and
       *error_strategy* chooses what a failure leads to (:class:`~pyfly.eda.types.ErrorStrategy`);
-    - *poll_interval*, *batch_size*, *claim_timeout*, *handler_timeout*, *retention*, *start_position*: see
-      :class:`~pyfly.eda.outbox.OutboxRelay`;
+    - *poll_interval*, *batch_size*, *claim_timeout*, *handler_timeout*, *retention*, *start_position*,
+      *unmatched_events*: see :class:`~pyfly.eda.outbox.OutboxRelay`;
     - *create_tables*: create the outbox tables when they are missing (otherwise they are only checked);
       *tables*: the outbox's tables (the ``pyfly_outbox_*`` ones by default);
     - *notify*: the PostgreSQL wake-ups (``None``: on when the store is a SQL store on PostgreSQL that notifies
@@ -303,6 +304,7 @@ class DatabaseEventBus(AuditRecordingSupport):
         dead_letter_store: EdaDeadLetterStore | None = None,
         owner: str | None = None,
         store: OutboxStore | None = None,
+        unmatched_events: UnmatchedEvents | str = UnmatchedEvents.SETTLE,
     ) -> None:
         self._channel = _channel_name(channel)
         self._notify = notify
@@ -335,6 +337,7 @@ class DatabaseEventBus(AuditRecordingSupport):
             dead_letter_store=dead_letter_store,
             owner=owner,
             name=f"eda {group}",
+            unmatched_events=unmatched_events,
         )
         self._listener: _PostgresListener | None = None
         self._relay.add_round_hook(self._check_listener)
@@ -580,6 +583,7 @@ class DatabaseEventBus(AuditRecordingSupport):
             "listener": self.listener_state.value,
             "delivered": self._relay.counters.delivered,
             "dead_lettered": self._relay.counters.dead_lettered,
+            "unmatched": self._relay.counters.unmatched,
         }
         if self._state is not BusState.RUNNING:
             return HealthStatus(status="DOWN", details={**details, "reason": f"bus {self._state.value}"})

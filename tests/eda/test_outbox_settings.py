@@ -20,7 +20,15 @@ from datetime import timedelta
 import pytest
 
 from pyfly.core.config import Config
-from pyfly.eda.outbox import Outbox, OutboxRelay, OutboxSettings, Retention, StartPosition, subscription_key
+from pyfly.eda.outbox import (
+    Outbox,
+    OutboxRelay,
+    OutboxSettings,
+    Retention,
+    StartPosition,
+    UnmatchedEvents,
+    subscription_key,
+)
 from pyfly.eda.types import ErrorStrategy, EventEnvelope
 from pyfly.testing import pyfly_config
 
@@ -45,6 +53,7 @@ def test_durations_numbers_and_switches_parse() -> None:
             "batch-size": "20",
             "start": "EARLIEST",
             "error-strategy": "retry",
+            "unmatched-events": "Dead-Letter",
             "retention.delivered": "0",
             "retention.max-age": "168h",
             "retention.interval": "30s",
@@ -57,6 +66,7 @@ def test_durations_numbers_and_switches_parse() -> None:
     assert settings.batch_size == 20
     assert settings.start_position is StartPosition.EARLIEST
     assert settings.error_strategy is ErrorStrategy.RETRY
+    assert settings.unmatched_events is UnmatchedEvents.DEAD_LETTER
     assert settings.retention == Retention(
         delivered=None, max_age=timedelta(hours=168), interval=timedelta(seconds=30), batch_size=50
     )
