@@ -16,12 +16,18 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Collection
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from pyfly.web.adapters.starlette.controller import ControllerRegistrar, RouteMetadata
+from pyfly.web.adapters.starlette.controller import (
+    ControllerRegistrar,
+    RouteMetadata,
+    controllers,
+    serves_controller,
+)
 from pyfly.web.adapters.starlette.resolver import ParameterResolver
 from pyfly.web.adapters.starlette.view_response import dispatch_response
 
@@ -48,8 +54,6 @@ class FastAPIControllerRegistrar:
     Also collects ``@controller_advice`` beans for global exception handling.
     """
 
-    _CONTROLLER_STEREOTYPES = ("rest_controller", "controller")
-
     def __init__(self) -> None:
         self._global_exception_handlers: dict[type[Exception], Any] | None = None
 
@@ -74,10 +78,7 @@ class FastAPIControllerRegistrar:
             for m in getattr(route, "methods", None) or ():
                 existing.add((getattr(route, "path", ""), m))
 
-        for cls, _reg in ctx.container._registrations.items():
-            if getattr(cls, "__pyfly_stereotype__", "") not in self._CONTROLLER_STEREOTYPES:
-                continue
-
+        for cls in controllers(ctx):
             base_path = getattr(cls, "__pyfly_request_mapping__", "")
 
             for attr_name in dir(cls):
@@ -97,7 +98,7 @@ class FastAPIControllerRegistrar:
                     continue
                 existing.add((full_path, http_method))
 
-                handler = self._make_lazy_handler(ctx, cls, attr_name, status_code)
+                handler = serves_controller(self._make_lazy_handler(ctx, cls, attr_name, status_code), cls)
                 app.add_api_route(
                     full_path,
                     handler,
@@ -107,7 +108,7 @@ class FastAPIControllerRegistrar:
                     name=mapping.get("name") or f"{cls.__module__}.{cls.__qualname__}.{attr_name}",
                 )
 
-    def collect_route_metadata(self, ctx: Any) -> list[RouteMetadata]:
+    def collect_route_metadata(self, ctx: Any, *, among: Collection[type] | None = None) -> list[RouteMetadata]:
         """Collect route metadata from ``@rest_controller`` and ``@controller`` classes.
 
         Delegates to the Starlette :class:`ControllerRegistrar`. The metadata is
@@ -115,11 +116,11 @@ class FastAPIControllerRegistrar:
         bean resolution), so it is adapter-agnostic and reused as-is to feed the
         :class:`pyfly.web.openapi.OpenAPIGenerator`.
         """
-        return ControllerRegistrar().collect_route_metadata(ctx)
+        return ControllerRegistrar().collect_route_metadata(ctx, among=among)
 
-    def collect_websocket_routes(self, ctx: Any) -> list[dict[str, str]]:
+    def collect_websocket_routes(self, ctx: Any, *, among: Collection[type] | None = None) -> list[dict[str, str]]:
         """Delegate to the Starlette registrar; the attributes it reads are adapter-independent."""
-        return ControllerRegistrar().collect_websocket_routes(ctx)
+        return ControllerRegistrar().collect_websocket_routes(ctx, among=among)
 
     def _collect_exception_handlers(self, instance: Any) -> dict[type[Exception], Any]:
         """Collect all @exception_handler methods from a controller instance.

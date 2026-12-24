@@ -19,7 +19,7 @@ import contextlib
 import ipaddress
 import logging
 from collections.abc import AsyncIterator, Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -27,7 +27,7 @@ from starlette.routing import Route
 
 from pyfly.container.ordering import get_order
 from pyfly.web.adapters.starlette.context_bound import ContextBoundStarlette
-from pyfly.web.adapters.starlette.controller import ControllerRegistrar
+from pyfly.web.adapters.starlette.controller import ControllerRegistrar, controllers, drop_left_out_controllers
 from pyfly.web.adapters.starlette.docs import (
     make_openapi_endpoint,
     make_redoc_endpoint,
@@ -450,21 +450,34 @@ def create_app(
 
     # Collect route metadata (used for OpenAPI and startup logging)
     route_metadata = registrar.collect_route_metadata(context) if context is not None else []
+    documented = controllers(context) if context is not None else []
 
     # Generate OpenAPI spec and doc routes
+    describe_kept: Callable[[], None] | None = None
     if docs_enabled:
         from pyfly.web.adapters.starlette.mounted_routes import collect_mounted_routes
 
         generator = openapi_generator or OpenAPIGenerator(title=title, version=version, description=description)
-        websocket_routes = registrar.collect_websocket_routes(context) if context is not None else []
         # The caller's own routes and sub-applications are served beside the controllers; the
         # document describes them too, or a diff of it cannot see them go.
         mounted_routes = collect_mounted_routes(extra_routes) if extra_routes else []
-        spec = generator.generate(
-            route_metadata or None,
-            websocket_routes=websocket_routes or None,
-            mounted_routes=mounted_routes or None,
-        )
+
+        def _describe() -> dict[str, Any]:
+            described = registrar.collect_route_metadata(context, among=documented) if context is not None else []
+            sockets = registrar.collect_websocket_routes(context, among=documented) if context is not None else []
+            return generator.generate(
+                described or None, websocket_routes=sockets or None, mounted_routes=mounted_routes or None
+            )
+
+        spec = _describe()
+
+        def _describe_again() -> None:
+            """Describe the application without the controllers its start left out."""
+            kept = _describe()
+            spec.clear()
+            spec.update(kept)
+
+        describe_kept = _describe_again
 
         routes.extend(
             [
@@ -492,6 +505,10 @@ def create_app(
 
         _install_user_filters()
         remove_welcome_fallback(app_)
+        if context is not None and len(controllers(context, among=documented)) != len(documented):
+            drop_left_out_controllers(app_.router.routes, context)
+            if describe_kept is not None:
+                describe_kept()
         existing = {_route_key(r) for r in app_.router.routes}
         for r in _collect_context_routes():
             key = _route_key(r)

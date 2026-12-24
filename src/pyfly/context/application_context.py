@@ -1037,12 +1037,21 @@ class ApplicationContext:
             return parts[1]
         return "infrastructure"
 
+    def selects(self, cls: type) -> bool:
+        """Whether this context keeps the bean class *cls*, as far as can be told before it starts: its profile is
+        active, and its conditions on properties, classes and resources hold. The conditions on other beans are
+        decided by :meth:`start`. What describes the application before that (its routes) asks here."""
+        return self._profile_matches(cls) and ConditionEvaluator(self._config, self._container).should_include(cls)
+
+    def _profile_matches(self, cls: type) -> bool:
+        profile_expr = getattr(cls, "__pyfly_profile__", "")
+        return not profile_expr or self._environment.accepts_profiles(profile_expr)
+
     def _filter_by_profile(self) -> None:
         """Remove beans whose profile expression does not match active profiles."""
         to_remove: list[type] = []
         for cls in list(self._container._registrations):
-            profile_expr = getattr(cls, "__pyfly_profile__", "")
-            if profile_expr and not self._environment.accepts_profiles(profile_expr):
+            if not self._profile_matches(cls):
                 to_remove.append(cls)
 
         for cls in to_remove:

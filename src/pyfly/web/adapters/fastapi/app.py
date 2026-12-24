@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncIterator, Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI
 from starlette.middleware import Middleware
@@ -27,6 +27,7 @@ from pyfly.container.ordering import get_order
 from pyfly.web.adapters.fastapi.context_bound import ContextBoundFastAPI
 from pyfly.web.adapters.fastapi.controller import FastAPIControllerRegistrar
 from pyfly.web.adapters.fastapi.errors import register_exception_handlers
+from pyfly.web.adapters.starlette.controller import controllers, drop_left_out_controllers
 from pyfly.web.adapters.starlette.filter_chain import WebFilterChainMiddleware
 from pyfly.web.adapters.starlette.filters import (
     CorrelationFilter,
@@ -420,6 +421,8 @@ def create_app(
 
     # Collect route metadata (used for OpenAPI generation and startup logging)
     route_metadata = registrar.collect_route_metadata(context) if context is not None else []
+    documented = controllers(context) if context is not None else []
+    describe_kept: Callable[[], None] | None = None
 
     # Generate the OpenAPI spec ourselves. FastAPI's built-in introspection
     # cannot read PyFly's parameter-binding metadata (controller routes are
@@ -430,8 +433,21 @@ def create_app(
     # the ``openapi_url``/``docs_url``/``redoc_url`` set on the constructor.
     if docs_enabled:
         generator = OpenAPIGenerator(title=title, version=version, description=description)
-        websocket_routes = registrar.collect_websocket_routes(context) if context is not None else []
-        spec = generator.generate(route_metadata or None, websocket_routes=websocket_routes or None)
+
+        def _describe() -> dict[str, Any]:
+            described = registrar.collect_route_metadata(context, among=documented) if context is not None else []
+            sockets = registrar.collect_websocket_routes(context, among=documented) if context is not None else []
+            return generator.generate(described or None, websocket_routes=sockets or None)
+
+        spec = _describe()
+
+        def _describe_again() -> None:
+            """Describe the application without the controllers its start left out."""
+            kept = _describe()
+            spec.clear()
+            spec.update(kept)
+
+        describe_kept = _describe_again
 
         def _custom_openapi() -> dict[str, object]:
             app.openapi_schema = spec
@@ -454,6 +470,10 @@ def create_app(
 
         _install_user_filters()
         remove_welcome_fallback(app)
+        if context is not None and len(controllers(context, among=documented)) != len(documented):
+            drop_left_out_controllers(app.router.routes, context)
+            if describe_kept is not None:
+                describe_kept()
         _install_context_routes()
         _install_contributed_routes()
         for hook in _extra_post_start:

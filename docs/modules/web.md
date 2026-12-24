@@ -2292,6 +2292,12 @@ The `ControllerRegistrar` (`src/pyfly/web/adapters/starlette/controller.py`) is 
 6. Wraps each handler in an async endpoint that resolves parameters, calls the handler, converts the return value, and dispatches exceptions to the appropriate handler.
 7. Returns a list of Starlette `Route` objects.
 
+A controller that a profile or a condition leaves out has no route and is not in the OpenAPI document. An ASGI module
+builds the application before the context starts, so the registrar asks `ApplicationContext.selects(cls)`, which
+decides profiles and the conditions on properties, classes and resources. The conditions on other beans
+(`@conditional_on_missing_bean`) are decided when the context starts, and the routes of a controller they leave out are
+taken away then.
+
 ### Route Metadata for OpenAPI
 
 `collect_route_metadata(context)` performs the same discovery but returns `RouteMetadata` objects instead of `Route` objects. Each `RouteMetadata` contains:
