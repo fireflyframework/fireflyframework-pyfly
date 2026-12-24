@@ -156,8 +156,6 @@ async def global_exception_handler(request: Request, exc: Exception) -> Response
     ``pyfly.web.problem-details.enabled`` is set, emits RFC 7807
     ``application/problem+json`` instead (Spring Boot 3 parity).
     """
-    transaction_id = getattr(request.state, "transaction_id", str(uuid.uuid4()))
-    timestamp = datetime.now(UTC).isoformat()
     original_exception = exc
 
     # Translate known library exceptions (Pydantic, JSON, timeout, user-registered)
@@ -183,7 +181,14 @@ async def global_exception_handler(request: Request, exc: Exception) -> Response
     html_response = await render_html_error(request, status, message, exception=original_exception)
     if html_response is not None:
         return html_response
+    return error_response(request, status, message, code=code, context=context)
 
+
+def error_response(request: Request, status: int, message: str, *, code: str, context: Any = None) -> JSONResponse:
+    """The body every error of the application has: the ``{"error": {...}}`` envelope, or an RFC 7807 problem
+    document with ``pyfly.web.problem-details.enabled``. Filters that answer a request themselves use it too."""
+    transaction_id = getattr(request.state, "transaction_id", str(uuid.uuid4()))
+    timestamp = datetime.now(UTC).isoformat()
     if _problem_details_enabled(request):
         # RFC 7807 problem+json (extension members: code/transactionId/timestamp/context).
         problem: dict[str, Any] = {

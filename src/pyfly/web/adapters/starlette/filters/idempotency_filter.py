@@ -16,13 +16,23 @@
 For mutating methods (POST, PUT, PATCH, DELETE) that carry an
 ``Idempotency-Key`` request header the filter:
 
-1. Computes a cache key ``idem:{method}:{path}:{idempotency_key}``.
-2. If a stored response payload is found in the cache the original response
-   is reconstructed and returned immediately (short-circuit) with an
-   ``Idempotency-Replayed: true`` header.
+1. Computes a cache key from the method, the path, the caller and the key.
+2. If a stored response is found, and it answered the same request (the same
+   query string and body), it is returned immediately with an
+   ``Idempotency-Replayed: true`` header. The same key for another request is
+   refused with 422 (``IDEMPOTENCY_KEY_REUSED``).
 3. Otherwise the request is forwarded to the handler, the response is cached
    (when it is a finite, buffered response), and the response is returned to
    the caller.
+
+**The caller.** The filter runs after every built-in authentication filter and
+after the URL authorization rules, so a stored answer only ever goes to a
+caller who is allowed to make the request, and only to the one it was made for:
+the authenticated user of the request's security context. A request nobody
+signed in is kept apart by the ``Authorization`` and ``Cookie`` headers it
+carries, which an application may check later than this filter. Requests with
+neither are anonymous and share their keys: only an identical request gets the
+stored answer, so anonymous clients must use keys nobody can guess (a UUID).
 
 Streaming / unbounded responses (detected by an absent or empty ``.body``
 attribute) are passed through without caching so SSE / chunked downloads are
@@ -35,6 +45,7 @@ checks ``request.scope.get("endpoint")`` for the
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import timedelta
@@ -44,6 +55,7 @@ from starlette.responses import Response
 
 from pyfly.cache.ports.outbound import CacheAdapter
 from pyfly.container.ordering import HIGHEST_PRECEDENCE
+from pyfly.web.adapters.starlette.errors import error_response
 from pyfly.web.filters import OncePerRequestFilter
 from pyfly.web.idempotency import DISABLE_IDEMPOTENCY_ATTR
 from pyfly.web.ports.filter import CallNext
@@ -77,12 +89,35 @@ _CACHEABLE_HEADERS = frozenset(
 )
 
 # Payload stored in the cache for each idempotent response.
-# Keys: "status" (int), "headers" (dict[str, str]), "body" (str — base64 or text).
+# Keys: "status" (int), "headers" (dict[str, str]), "body" (str — base64 or text), "request" (the digest of
+# the request it answered).
 _CachePayload = dict[str, Any]
 
 
-def _build_cache_key(method: str, path: str, idempotency_key: str) -> str:
-    return f"idem:{method}:{path}:{idempotency_key}"
+def _digest(*parts: str) -> str:
+    """The digest of *parts*, unambiguous whatever they contain."""
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def _caller(request: Any) -> list[str]:
+    """Who makes the request, as far as the chain knows (see the module documentation)."""
+    context = getattr(request.state, "security_context", None)
+    user_id = getattr(context, "user_id", None)
+    if user_id is not None:
+        return ["user", str(user_id)]
+    credentials = [request.headers.get("authorization", ""), request.headers.get("cookie", "")]
+    return ["credential", *credentials] if any(credentials) else ["anonymous"]
+
+
+def _build_cache_key(request: Any, idempotency_key: str) -> str:
+    return "idem:" + _digest(request.method, request.url.path, idempotency_key, *_caller(request))
+
+
+async def _request_digest(request: Any) -> str:
+    """What the request asks for besides its method and path; the body stays readable for the handler."""
+    body = await request.body()
+    request.scope["pyfly.request_body"] = body
+    return _digest(request.url.query, hashlib.sha256(body).hexdigest())
 
 
 def _extract_body(response: Response) -> bytes | None:
@@ -144,9 +179,10 @@ def _handler_disabled(request: Any) -> bool:
 class IdempotencyWebFilter(OncePerRequestFilter):
     """Cache-backed idempotency filter for mutating HTTP requests.
 
-    Ordering: runs after CSRF/security (``HIGHEST_PRECEDENCE + 230``) but
-    before any application-layer handler so the idempotency decision is made
-    early in the filter chain and cannot be bypassed by other filters.
+    Ordering: runs after CSRF, authentication and the URL authorization rules
+    (``HIGHEST_PRECEDENCE + 360``), so it knows the caller and never answers a
+    request that is not allowed. An authentication filter of the application's
+    own must have a lower order than this one.
 
     Args:
         cache: A :class:`~pyfly.cache.ports.outbound.CacheAdapter` used to
@@ -155,7 +191,7 @@ class IdempotencyWebFilter(OncePerRequestFilter):
             Defaults to 86 400 (24 hours).
     """
 
-    __pyfly_order__ = HIGHEST_PRECEDENCE + 230
+    __pyfly_order__ = HIGHEST_PRECEDENCE + 360
 
     exclude_patterns = ["/actuator/*", "/health", "/ready"]
 
@@ -177,7 +213,8 @@ class IdempotencyWebFilter(OncePerRequestFilter):
             return await call_next(request)
 
         path: str = request.url.path
-        cache_key: str = _build_cache_key(method, path, idempotency_key)
+        cache_key: str = _build_cache_key(request, idempotency_key)
+        request_digest: str = await _request_digest(request)
 
         # -- Cache hit → replay ---------------------------------------------------
         # Note: a response is only stored in the cache when the matched endpoint
@@ -185,6 +222,13 @@ class IdempotencyWebFilter(OncePerRequestFilter):
         # Therefore a cache-hit here implies the endpoint allows caching.
         cached: _CachePayload | None = await self._cache.get(cache_key)
         if cached is not None:
+            if cached.get("request") != request_digest:
+                return error_response(
+                    request,
+                    422,
+                    "This Idempotency-Key was already used for a different request.",
+                    code="IDEMPOTENCY_KEY_REUSED",
+                )
             _logger.debug("idempotency replay: %s %s key=%s", method, path, idempotency_key)
             return _reconstruct(cached)
 
@@ -215,7 +259,7 @@ class IdempotencyWebFilter(OncePerRequestFilter):
 
         body = _extract_body(response)
         if body is not None:
-            payload = _serialize(response, body)
+            payload = {**_serialize(response, body), "request": request_digest}
             try:
                 # Validate the payload is JSON-serializable before storing it.
                 json.dumps(payload)

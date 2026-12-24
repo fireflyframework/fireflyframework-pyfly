@@ -52,12 +52,12 @@ WebFilterChainMiddleware (pure ASGI middleware)
    +-- SecurityFilter                (@order HIGHEST_PRECEDENCE + 220, opt-in JWT auth)
    +-- OAuth2SessionSecurityFilter   (@order HIGHEST_PRECEDENCE + 225, opt-in)
    +-- FormLoginFilter               (@order HIGHEST_PRECEDENCE + 230, opt-in)
-   +-- IdempotencyWebFilter          (@order HIGHEST_PRECEDENCE + 230, opt-in)
    +-- SwitchUserFilter              (@order HIGHEST_PRECEDENCE + 232, opt-in)
    +-- LogoutFilter                  (@order HIGHEST_PRECEDENCE + 235, opt-in)
    +-- OAuth2ResourceServerFilter    (@order HIGHEST_PRECEDENCE + 250, opt-in)
    +-- SecurityHeadersFilter         (@order HIGHEST_PRECEDENCE + 300)
    +-- HttpSecurityFilter            (@order HIGHEST_PRECEDENCE + 350, opt-in)
+   +-- IdempotencyWebFilter          (@order HIGHEST_PRECEDENCE + 360, opt-in)
    +-- [User WebFilter beans, sorted by @order]
    |
    v
@@ -352,7 +352,7 @@ Prevents duplicate processing of mutating HTTP requests that carry an
 
 ```python
 class IdempotencyWebFilter(OncePerRequestFilter):
-    __pyfly_order__ = HIGHEST_PRECEDENCE + 230
+    __pyfly_order__ = HIGHEST_PRECEDENCE + 360
     exclude_patterns = ["/actuator/*", "/health", "/ready"]
 
     def __init__(self, cache: CacheAdapter, ttl_seconds: int = 86400) -> None:
@@ -362,7 +362,8 @@ class IdempotencyWebFilter(OncePerRequestFilter):
         # Safe methods (GET, HEAD, OPTIONS, TRACE): pass through
         # No Idempotency-Key header present: pass through
         # Idempotency-Key present on mutating method:
-        #   cache hit  → replay stored response + Idempotency-Replayed: true
+        #   cache hit, same request     → replay stored response + Idempotency-Replayed: true
+        #   cache hit, another request  → 422 IDEMPOTENCY_KEY_REUSED
         #   cache miss → execute handler, cache non-5xx response
         ...
 ```
@@ -373,15 +374,29 @@ class IdempotencyWebFilter(OncePerRequestFilter):
 |---|---|
 | Safe method (`GET`, `HEAD`, `OPTIONS`, `TRACE`) | Pass through — never cached |
 | No `Idempotency-Key` header | Pass through unchanged |
-| Mutating method + key, **cache hit** | Reconstruct and return the stored response immediately with `Idempotency-Replayed: true` header |
+| Mutating method + key, **cache hit**, same query string and body | Reconstruct and return the stored response immediately with `Idempotency-Replayed: true` header |
+| Mutating method + key, **cache hit**, another query string or body | Refuse with 422 and the code `IDEMPOTENCY_KEY_REUSED`; the handler does not run |
 | Mutating method + key, **cache miss** | Execute the handler; cache the response (unless opted-out or 5xx); return the live response |
 | Handler annotated with `@disable_idempotency` | Execute the handler; response is **never** stored |
 | Handler returns a 5xx status | Execute the handler; response is **never** stored (retries re-execute the handler) |
 | Streaming / empty response body | Pass through without caching |
 
-**Cache key format:** `idem:{METHOD}:{path}:{Idempotency-Key}` — scoped to the
-HTTP method, request path, and the client-supplied key value, so the same key on
-different paths/methods is treated independently.
+**Whose answer a key replays.** A key belongs to the HTTP method, the path and the caller, so the same key from
+two people, or on two paths, is two requests. The filter runs after authentication and the URL authorization rules:
+a request that is not allowed is refused, never replayed.
+
+| The request | Whose key it is |
+|---|---|
+| Has an authenticated user (`security_context.user_id`) | That user's, whatever token or session they use |
+| Has no user, but an `Authorization` or `Cookie` header | That credential's: a retry with another one runs again |
+| Has neither | Shared by all anonymous requests; only an identical request gets the stored response |
+
+An anonymous client must use keys nobody can guess, such as a random UUID: whoever sends the same key with the same
+request receives the stored response. An authentication filter of your own must have an order below
+`HIGHEST_PRECEDENCE + 360`, so that the caller is known here.
+
+The cache entry's name is a digest, so it shows neither the caller nor the key. To compare requests, the filter reads
+the whole body of a request that carries a key; the handler still receives it.
 
 **Mutating methods subject to idempotency caching:** `POST`, `PUT`, `PATCH`, `DELETE`.
 
@@ -423,6 +438,12 @@ response is passed through and **not** written to the cache.
 `x-transaction-id`. Transport-level headers (`transfer-encoding`,
 `content-length`) are intentionally excluded.
 
+**Upgrading to 26.12.01.** A key used to belong to the method and path alone, so two callers that chose the same key
+shared one response, and the filter answered before the OAuth2 resource server and the authorization rules had run.
+Responses stored before the upgrade do not say whose they are and are not replayed: a request retried across the
+upgrade runs again, once. A client that reuses a key for a different request now gets 422 instead of the earlier
+response.
+
 **Source:**
 - `src/pyfly/web/adapters/starlette/filters/idempotency_filter.py`
 - `src/pyfly/web/idempotency.py` (`disable_idempotency` decorator)
@@ -445,7 +466,7 @@ from pyfly.container.ordering import order, HIGHEST_PRECEDENCE
 # RequestLoggingFilter:          HIGHEST_PRECEDENCE + 200
 # SecurityFilter:                HIGHEST_PRECEDENCE + 220   (opt-in, JWT authentication)
 # OAuth2SessionSecurityFilter:   HIGHEST_PRECEDENCE + 225   (opt-in)
-# IdempotencyWebFilter:          HIGHEST_PRECEDENCE + 230   (opt-in)
+# IdempotencyWebFilter:          HIGHEST_PRECEDENCE + 360   (opt-in)
 # SecurityHeadersFilter:         HIGHEST_PRECEDENCE + 300
 # HttpSecurityFilter:            HIGHEST_PRECEDENCE + 350   (opt-in)
 # CsrfFilter:                    -50                        (opt-in)
@@ -674,9 +695,9 @@ TransactionIdFilter           (HIGHEST_PRECEDENCE + 100)
 RequestLoggingFilter          (HIGHEST_PRECEDENCE + 200)
 SecurityFilter                (HIGHEST_PRECEDENCE + 220)   [if registered]
 OAuth2SessionSecurityFilter   (HIGHEST_PRECEDENCE + 225)   [if registered]
-IdempotencyWebFilter          (HIGHEST_PRECEDENCE + 230)   [if pyfly.web.idempotency.enabled=true]
 SecurityHeadersFilter         (HIGHEST_PRECEDENCE + 300)
 HttpSecurityFilter            (HIGHEST_PRECEDENCE + 350)   [if registered]
+IdempotencyWebFilter          (HIGHEST_PRECEDENCE + 360)   [if pyfly.web.idempotency.enabled=true]
 CsrfFilter                    (-50)                        [if registered]
 TenantFilter                  (10)
 RequestTimingFilter           (50)
