@@ -50,6 +50,7 @@ from pyfly.kernel.exceptions import (
     UnauthorizedException,
     UnsupportedMediaTypeException,
     ValidationException,
+    underlying_error,
 )
 
 
@@ -173,6 +174,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> Response
     ``application/problem+json`` instead (Spring Boot 3 parity).
     """
     original_exception = exc
+    # An error that went through the command or query bus is answered as the error the handler raised.
+    cause = underlying_error(exc)
+    exc = cause if isinstance(cause, Exception) else exc
 
     # Translate known library exceptions (Pydantic, JSON, timeout, user-registered)
     # into the appropriate PyFly exception before deciding the status (audit #202).

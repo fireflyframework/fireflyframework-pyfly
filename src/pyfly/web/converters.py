@@ -34,6 +34,7 @@ from pyfly.kernel.exceptions import (
     OperationTimeoutException,
     PyFlyException,
     ValidationException,
+    underlying_error,
 )
 
 if TYPE_CHECKING:
@@ -74,8 +75,10 @@ def validation_detail(error: ValidationError) -> str:
 
 
 def error_text(exc: BaseException) -> str:
-    """The text of *exc* for a log line. ``str()`` of a Pydantic error shows the rejected values; this does not."""
-    return f"Validation failed: {validation_detail(exc)}" if isinstance(exc, ValidationError) else str(exc)
+    """The text of *exc* for a log line. ``str()`` of a Pydantic error, or of a bus's wrapper around one, shows the
+    rejected values; this does not."""
+    cause = underlying_error(exc)
+    return f"Validation failed: {validation_detail(cause)}" if isinstance(cause, ValidationError) else str(exc)
 
 
 def validation_exception(error: ValidationError, *, include_input: bool) -> ValidationException:
