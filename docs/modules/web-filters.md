@@ -364,7 +364,7 @@ class IdempotencyWebFilter(OncePerRequestFilter):
         # Idempotency-Key present on mutating method:
         #   cache hit, same request     → replay stored response + Idempotency-Replayed: true
         #   cache hit, another request  → 422 IDEMPOTENCY_KEY_REUSED
-        #   cache miss → execute handler, cache non-5xx response
+        #   cache miss → execute handler, cache the response (not a 401, 403, 429 or 5xx)
         ...
 ```
 
@@ -374,26 +374,38 @@ class IdempotencyWebFilter(OncePerRequestFilter):
 |---|---|
 | Safe method (`GET`, `HEAD`, `OPTIONS`, `TRACE`) | Pass through — never cached |
 | No `Idempotency-Key` header | Pass through unchanged |
-| Mutating method + key, **cache hit**, same query string and body | Reconstruct and return the stored response immediately with `Idempotency-Replayed: true` header |
-| Mutating method + key, **cache hit**, another query string or body | Refuse with 422 and the code `IDEMPOTENCY_KEY_REUSED`; the handler does not run |
-| Mutating method + key, **cache miss** | Execute the handler; cache the response (unless opted-out or 5xx); return the live response |
+| No authenticated caller, and the handler is not marked `@allow_anonymous_idempotency` | Pass through: nothing is stored or replayed. The warning `idempotency_key_ignored` says so once |
+| Mutating method + key, **cache hit**, same query string, `Content-Type` and body | Reconstruct and return the stored response immediately with `Idempotency-Replayed: true` header |
+| Mutating method + key, **cache hit**, another query string, `Content-Type` or body | Refuse with 422 and the code `IDEMPOTENCY_KEY_REUSED`; the handler does not run |
+| Mutating method + key, **cache miss** | Execute the handler; cache the response (unless its status is 401, 403, 429 or 5xx); return the live response |
 | Handler annotated with `@disable_idempotency` | Execute the handler; response is **never** stored |
-| Handler returns a 5xx status | Execute the handler; response is **never** stored (retries re-execute the handler) |
+| Handler returns a 401, 403, 429 or 5xx status | Execute the handler; response is **never** stored (retries re-execute the handler) |
 | Streaming / empty response body | Pass through without caching |
 
-**Whose answer a key replays.** A key belongs to the HTTP method, the path and the caller, so the same key from
-two people, or on two paths, is two requests. The filter runs after authentication and the URL authorization rules:
-a request that is not allowed is refused, never replayed.
+**Whose answer a key replays.** A key belongs to the HTTP method, the path, the authenticated user
+(`security_context.user_id`) and the tenant (the principal's `tenant` attribute and the `X-Tenant-Id` of the request),
+so the same key from two people, in two tenants or on two paths is two requests. The filter runs after authentication
+and the URL authorization rules: a request that is not allowed is refused, never replayed.
 
-| The request | Whose key it is |
-|---|---|
-| Has an authenticated user (`security_context.user_id`) | That user's, whatever token or session they use |
-| Has no user, but an `Authorization` or `Cookie` header | That credential's: a retry with another one runs again |
-| Has neither | Shared by all anonymous requests; only an identical request gets the stored response |
+The filter knows only the callers the security layer authenticated. An endpoint that checks an API key or a header of
+a proxy itself gets every request, and no stored answer. To give such callers idempotency, authenticate them in a
+filter that sets `request.state.security_context`, with an order below `HIGHEST_PRECEDENCE + 360`.
 
-An anonymous client must use keys nobody can guess, such as a random UUID: whoever sends the same key with the same
-request receives the stored response. An authentication filter of your own must have an order below
-`HIGHEST_PRECEDENCE + 360`, so that the caller is known here.
+**Anonymous callers.** A public endpoint, such as a sign-up form, can ask for its answers to be replayed to callers
+nobody authenticated:
+
+```python
+from pyfly.web.idempotency import allow_anonymous_idempotency
+
+@post_mapping("/sign-up")
+@allow_anonymous_idempotency
+async def sign_up(self, ...) -> ...:
+    ...
+```
+
+They all look the same to the filter: whoever sends the same key with the same request receives the stored response.
+The clients must use keys nobody can guess, such as a random UUID. Never mark a handler that checks a credential
+itself.
 
 The cache entry's name is a digest, so it shows neither the caller nor the key. To compare requests, the filter reads
 the whole body of a request that carries a key; the handler still receives it.
@@ -428,10 +440,8 @@ async def create_payment(self, ...) -> ...:
     ...
 ```
 
-The `@disable_idempotency` decorator sets a sentinel attribute
-(`__pyfly_disable_idempotency__`) on the handler function. After routing, the
-filter inspects `request.scope["endpoint"]` for this attribute; if present the
-response is passed through and **not** written to the cache.
+Both decorators set a sentinel attribute on the handler function, which the filter reads from the route that matches
+the request. `@disable_idempotency` wins when a handler has both.
 
 **Preserved response headers on replay:** `content-type`, `cache-control`,
 `etag`, `last-modified`, `location`, `x-request-id`, `x-correlation-id`,
@@ -440,13 +450,17 @@ response is passed through and **not** written to the cache.
 
 **Upgrading to 26.12.01.** A key used to belong to the method and path alone, so two callers that chose the same key
 shared one response, and the filter answered before the OAuth2 resource server and the authorization rules had run.
-Responses stored before the upgrade do not say whose they are and are not replayed: a request retried across the
-upgrade runs again, once. A client that reuses a key for a different request now gets 422 instead of the earlier
-response.
+
+- Requests of callers the security layer did not authenticate are no longer stored or replayed. Authenticate them in a
+  filter, or mark the public endpoints with `@allow_anonymous_idempotency`.
+- Responses stored before the upgrade do not say whose they are and are not replayed: a request retried across the
+  upgrade runs again, once.
+- A client that reuses a key for a different request now gets 422 instead of the earlier response.
+- `@disable_idempotency` on a controller method now works; it had no effect there.
 
 **Source:**
 - `src/pyfly/web/adapters/starlette/filters/idempotency_filter.py`
-- `src/pyfly/web/idempotency.py` (`disable_idempotency` decorator)
+- `src/pyfly/web/idempotency.py` (`disable_idempotency` and `allow_anonymous_idempotency` decorators)
 - `src/pyfly/web/idempotency_auto_configuration.py`
 
 ---

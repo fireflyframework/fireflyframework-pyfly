@@ -28,19 +28,22 @@ For mutating methods (POST, PUT, PATCH, DELETE) that carry an
 **The caller.** The filter runs after every built-in authentication filter and
 after the URL authorization rules, so a stored answer only ever goes to a
 caller who is allowed to make the request, and only to the one it was made for:
-the authenticated user of the request's security context. A request nobody
-signed in is kept apart by the ``Authorization`` and ``Cookie`` headers it
-carries, which an application may check later than this filter. Requests with
-neither are anonymous and share their keys: only an identical request gets the
-stored answer, so anonymous clients must use keys nobody can guess (a UUID).
+the authenticated user of the request's security context, in the same tenant.
+A request nobody authenticated passes through, with nothing stored and nothing
+replayed: the endpoint may check a credential of its own that this filter does
+not know, such as an API key. A handler marked ``@allow_anonymous_idempotency``
+asks for such callers to share their answers.
+
+**Refusals.** A 401, 403 or 429 answer is never stored: the caller may be
+allowed the next time.
 
 Streaming / unbounded responses (detected by an absent or empty ``.body``
 attribute) are passed through without caching so SSE / chunked downloads are
 never broken.
 
-Routes decorated with ``@disable_idempotency`` are excluded: the filter
-checks ``request.scope.get("endpoint")`` for the
-``__pyfly_disable_idempotency__`` sentinel attribute.
+Routes decorated with ``@disable_idempotency`` are excluded. The filter runs
+before the router, so it matches the application's routes itself to read the
+handler's markers.
 """
 
 from __future__ import annotations
@@ -55,9 +58,11 @@ from starlette.responses import Response
 
 from pyfly.cache.ports.outbound import CacheAdapter
 from pyfly.container.ordering import HIGHEST_PRECEDENCE
+from pyfly.observability.correlation import get_tenant_id
 from pyfly.web.adapters.starlette.errors import error_response
+from pyfly.web.adapters.starlette.route_matching import matched_endpoints
 from pyfly.web.filters import OncePerRequestFilter
-from pyfly.web.idempotency import DISABLE_IDEMPOTENCY_ATTR
+from pyfly.web.idempotency import ANONYMOUS_IDEMPOTENCY_ATTR, DISABLE_IDEMPOTENCY_ATTR
 from pyfly.web.ports.filter import CallNext
 
 _logger = logging.getLogger(__name__)
@@ -71,6 +76,9 @@ IDEMPOTENCY_REPLAYED_HEADER: str = "Idempotency-Replayed"
 
 #: Header sent by clients to enable idempotent request processing.
 IDEMPOTENCY_KEY_HEADER: str = "Idempotency-Key"
+
+#: Refusals that say nothing about the request itself: the same one may be allowed later.
+_NEVER_STORED: frozenset[int] = frozenset({401, 403, 429})
 
 # Subset of response headers preserved across cache round-trips.
 # We intentionally exclude transport-level headers (Transfer-Encoding,
@@ -99,25 +107,29 @@ def _digest(*parts: str) -> str:
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
-def _caller(request: Any) -> list[str]:
-    """Who makes the request, as far as the chain knows (see the module documentation)."""
+def _caller(request: Any) -> list[str] | None:
+    """The user the security layer authenticated and the tenant they act in; ``None`` when it authenticated nobody."""
     context = getattr(request.state, "security_context", None)
     user_id = getattr(context, "user_id", None)
-    if user_id is not None:
-        return ["user", str(user_id)]
-    credentials = [request.headers.get("authorization", ""), request.headers.get("cookie", "")]
-    return ["credential", *credentials] if any(credentials) else ["anonymous"]
+    if not user_id:
+        return None
+    attributes = getattr(context, "attributes", None) or {}
+    return ["user", str(user_id), str(attributes.get("tenant") or ""), _tenant(request)]
 
 
-def _build_cache_key(request: Any, idempotency_key: str) -> str:
-    return "idem:" + _digest(request.method, request.url.path, idempotency_key, *_caller(request))
+def _tenant(request: Any) -> str:
+    return get_tenant_id() or str(request.headers.get("x-tenant-id", ""))
+
+
+def _build_cache_key(request: Any, idempotency_key: str, caller: list[str]) -> str:
+    return "idem:" + _digest(request.method, request.url.path, idempotency_key, *caller)
 
 
 async def _request_digest(request: Any) -> str:
     """What the request asks for besides its method and path; the body stays readable for the handler."""
     body = await request.body()
     request.scope["pyfly.request_body"] = body
-    return _digest(request.url.query, hashlib.sha256(body).hexdigest())
+    return _digest(request.url.query, request.headers.get("content-type", ""), hashlib.sha256(body).hexdigest())
 
 
 def _extract_body(response: Response) -> bytes | None:
@@ -167,13 +179,10 @@ def _reconstruct(payload: _CachePayload) -> Response:
     return response
 
 
-def _handler_disabled(request: Any) -> bool:
-    """Return True when the matched route handler carries ``@disable_idempotency``."""
-    scope: dict[str, Any] = getattr(request, "scope", {})
-    endpoint = scope.get("endpoint")
-    if endpoint is None:
-        return False
-    return bool(getattr(endpoint, DISABLE_IDEMPOTENCY_ATTR, False))
+def _markers(request: Any) -> set[str]:
+    """The idempotency markers of the handler *request* will reach."""
+    markers = (DISABLE_IDEMPOTENCY_ATTR, ANONYMOUS_IDEMPOTENCY_ATTR)
+    return {marker for endpoint in matched_endpoints(request) for marker in markers if getattr(endpoint, marker, False)}
 
 
 class IdempotencyWebFilter(OncePerRequestFilter):
@@ -198,6 +207,7 @@ class IdempotencyWebFilter(OncePerRequestFilter):
     def __init__(self, cache: CacheAdapter, ttl_seconds: int = 86400) -> None:
         self._cache = cache
         self._ttl = timedelta(seconds=ttl_seconds)
+        self._told_unprotected = False
 
     async def do_filter(self, request: Any, call_next: CallNext) -> Any:
         method: str = request.method
@@ -212,14 +222,22 @@ class IdempotencyWebFilter(OncePerRequestFilter):
         if not idempotency_key:
             return await call_next(request)
 
+        # -- The handler opted out, or nobody knows whose key it is → pass through --
+        markers = _markers(request)
+        if DISABLE_IDEMPOTENCY_ATTR in markers:
+            return await call_next(request)
+        caller = _caller(request)
+        if caller is None:
+            if ANONYMOUS_IDEMPOTENCY_ATTR not in markers:
+                self._tell_unprotected(request)
+                return await call_next(request)
+            caller = ["anonymous", _tenant(request)]
+
         path: str = request.url.path
-        cache_key: str = _build_cache_key(request, idempotency_key)
+        cache_key: str = _build_cache_key(request, idempotency_key, caller)
         request_digest: str = await _request_digest(request)
 
         # -- Cache hit → replay ---------------------------------------------------
-        # Note: a response is only stored in the cache when the matched endpoint
-        # does NOT carry @disable_idempotency (checked below after call_next).
-        # Therefore a cache-hit here implies the endpoint allows caching.
         cached: _CachePayload | None = await self._cache.get(cache_key)
         if cached is not None:
             if cached.get("request") != request_digest:
@@ -235,25 +253,14 @@ class IdempotencyWebFilter(OncePerRequestFilter):
         # -- Cache miss → call the handler ----------------------------------------
         response: Response = await call_next(request)
 
-        # 5xx responses are transient errors — never cache them so that retries
-        # re-execute the handler rather than replaying an error forever.
-        if response.status_code >= 500:
+        # 5xx responses are transient errors, and a refusal may be lifted: never cache them, so that
+        # retries re-execute the handler rather than replaying the error.
+        if response.status_code >= 500 or response.status_code in _NEVER_STORED:
             _logger.debug(
-                "idempotency: skipping cache for %s %s — 5xx status %d",
+                "idempotency: skipping cache for %s %s — status %d",
                 method,
                 path,
                 response.status_code,
-            )
-            return response
-
-        # After routing, request.scope["endpoint"] is populated by Starlette's
-        # router.  Check the @disable_idempotency marker NOW so we never persist
-        # a response for a route that opts out.
-        if _handler_disabled(request):
-            _logger.debug(
-                "idempotency: skipping cache for %s %s — @disable_idempotency",
-                method,
-                path,
             )
             return response
 
@@ -279,3 +286,17 @@ class IdempotencyWebFilter(OncePerRequestFilter):
             )
 
         return response
+
+    def _tell_unprotected(self, request: Any) -> None:
+        """Say once that clients send keys the filter cannot use, because nobody authenticated them."""
+        if self._told_unprotected:
+            return
+        self._told_unprotected = True
+        _logger.warning(
+            "idempotency_key_ignored",
+            extra={
+                "method": request.method,
+                "path": request.url.path,
+                "reason": "no authenticated caller; see @allow_anonymous_idempotency",
+            },
+        )

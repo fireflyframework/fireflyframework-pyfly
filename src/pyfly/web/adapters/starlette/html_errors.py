@@ -27,6 +27,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from pyfly.web.adapters.starlette.branded_pages import branding_context
+from pyfly.web.adapters.starlette.route_matching import matched_endpoints
 from pyfly.web.templating.config import HtmlErrorProperties
 from pyfly.web.templating.ports import TemplateNotFoundError
 from pyfly.web.urls import reverse, static_url
@@ -217,32 +218,15 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> Respon
 
 async def render_filter_error(request: Request, response: Response) -> Response:
     """Negotiate security rejections before controller dispatch has run."""
-    from starlette.routing import Match
-
     if "app" not in request.scope:
         return response
     properties = getattr(request.app.state, "pyfly_html_errors", None)
     if properties is None or not properties.html_enabled:
         return response
-    routes = getattr(getattr(request.app, "router", None), "routes", [])
-    scope = request.scope
-    while routes:
-        matched = False
-        for route in routes:
-            match, child = route.matches(scope)
-            if match == Match.FULL:
-                endpoint = child.get("endpoint")
-                owner = getattr(endpoint, "__self__", None)
-                if getattr(endpoint, "__pyfly_rest_controller__", False) or getattr(
-                    owner, "__pyfly_rest_controller__", False
-                ):
-                    request.state.pyfly_rest_controller = True
-                scope = {**scope, **child}
-                routes = getattr(route, "routes", [])
-                matched = True
-                break
-        if not matched:
-            break
+    for endpoint in matched_endpoints(request):
+        owner = getattr(endpoint, "__self__", None)
+        if getattr(endpoint, "__pyfly_rest_controller__", False) or getattr(owner, "__pyfly_rest_controller__", False):
+            request.state.pyfly_rest_controller = True
     rendered = await render_html_error(request, response.status_code, HTTPStatus(response.status_code).phrase)
     if rendered is None:
         return response

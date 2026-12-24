@@ -27,7 +27,7 @@ from pyfly.core import Config
 from pyfly.web import post_mapping, request_mapping
 from pyfly.web.adapters.fastapi.app import create_app as create_fastapi_app
 from pyfly.web.adapters.starlette import create_app as create_starlette_app
-from pyfly.web.idempotency import disable_idempotency
+from pyfly.web.idempotency import allow_anonymous_idempotency, disable_idempotency
 
 
 @rest_controller
@@ -36,15 +36,25 @@ class Tickets:
     def __init__(self) -> None:
         self.issued = 0
 
+    @post_mapping("/open")
+    @allow_anonymous_idempotency
+    async def open(self) -> dict[str, int]:
+        self.issued += 1
+        return {"ticket": self.issued}
+
     @post_mapping("/fresh")
-    @disable_idempotency
+    @allow_anonymous_idempotency
+    @disable_idempotency  # wins
     async def fresh(self) -> dict[str, int]:
         self.issued += 1
         return {"ticket": self.issued}
 
 
 @pytest.mark.parametrize("create_app", [create_starlette_app, create_fastapi_app])
-async def test_a_controller_method_that_opts_out_always_runs(create_app: Callable[..., Any]) -> None:
+@pytest.mark.parametrize(("path", "second"), [("/tickets/fresh", 2), ("/tickets/open", 1)])
+async def test_a_controller_method_says_how_the_filter_treats_it(
+    create_app: Callable[..., Any], path: str, second: int
+) -> None:
     context = ApplicationContext(
         Config({"pyfly": {"cache": {"enabled": True, "provider": "memory"}, "web": {"idempotency": {"enabled": True}}}})
     )
@@ -52,7 +62,7 @@ async def test_a_controller_method_that_opts_out_always_runs(create_app: Callabl
     await context.start()
     try:
         client = TestClient(create_app(context=context))
-        answers = [client.post("/tickets/fresh", headers={"Idempotency-Key": "k1"}).json() for _ in range(2)]
+        answers = [client.post(path, headers={"Idempotency-Key": "k1"}).json() for _ in range(2)]
     finally:
         await context.stop()
-    assert answers == [{"ticket": 1}, {"ticket": 2}]
+    assert answers == [{"ticket": 1}, {"ticket": second}]

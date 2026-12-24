@@ -24,7 +24,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import Route
+from starlette.routing import Mount, Route
 from starlette.testclient import TestClient
 
 from pyfly.cache.adapters.memory import InMemoryCache
@@ -34,6 +34,7 @@ from pyfly.security.http_security import HttpSecurity
 from pyfly.web.adapters.starlette.filter_chain import WebFilterChainMiddleware
 from pyfly.web.adapters.starlette.filters.idempotency_filter import IDEMPOTENCY_REPLAYED_HEADER, IdempotencyWebFilter
 from pyfly.web.filters import OncePerRequestFilter
+from pyfly.web.idempotency import allow_anonymous_idempotency
 
 
 @order(HIGHEST_PRECEDENCE + 250)
@@ -41,8 +42,10 @@ class HeaderAuthentication(OncePerRequestFilter):
     """Signs the caller in as late as the OAuth2 resource server does."""
 
     async def do_filter(self, request: Any, call_next: Any) -> Any:
-        user = request.headers.get("x-user")
-        request.state.security_context = SecurityContext(user_id=user) if user else SecurityContext.anonymous()
+        user, _, tenant = request.headers.get("x-user", "").partition("@")
+        request.state.security_context = (
+            SecurityContext(user_id=user, attributes={"tenant": tenant}) if user else SecurityContext.anonymous()
+        )
         return await call_next(request)
 
 
@@ -51,12 +54,13 @@ class Accounts:
 
     def __init__(self) -> None:
         self.calls = 0
+        self.status = 201
 
     async def __call__(self, request: Request) -> JSONResponse:
         self.calls += 1
         user = request.state.security_context.user_id
         body = (await request.body()).decode()
-        return JSONResponse({"user": user, "body": body, "call": self.calls}, status_code=201)
+        return JSONResponse({"user": user, "body": body, "call": self.calls}, status_code=self.status)
 
 
 @pytest.fixture
@@ -68,11 +72,18 @@ def _client(endpoint: Accounts, *filters: Any, cache: InMemoryCache | None = Non
     async def handler(request: Request) -> JSONResponse:
         return await endpoint(request)
 
+    @allow_anonymous_idempotency
+    async def open_handler(request: Request) -> JSONResponse:
+        return await endpoint(request)
+
     chain = [IdempotencyWebFilter(cache=cache or InMemoryCache()), HeaderAuthentication(), *filters]
     chain.sort(key=lambda web_filter: get_order(type(web_filter)))  # as create_app orders them
     return TestClient(
         Starlette(
-            routes=[Route("/transfers", handler, methods=["POST"])],
+            routes=[
+                Route("/transfers", handler, methods=["POST"]),
+                Mount("/open", routes=[Route("/sign-up", open_handler, methods=["POST"])]),
+            ],
             middleware=[Middleware(WebFilterChainMiddleware, filters=chain)],
         )
     )
@@ -117,20 +128,52 @@ def test_the_same_key_for_another_request_is_refused(endpoint: Accounts, changed
     assert endpoint.calls == 1
 
 
-def test_anonymous_requests_replay_only_the_same_request(endpoint: Accounts) -> None:
+@pytest.mark.parametrize("credential", ["authorization", "cookie", "x-api-key"])
+def test_a_caller_the_security_layer_did_not_recognize_is_never_replayed_an_answer(
+    endpoint: Accounts, credential: str
+) -> None:
+    """The endpoint may check the credential itself, after the filter: it must see every request."""
     client = _client(endpoint)
-    first, again = _post(client), _post(client)
+    _post(client, **{credential: "of-ana"})
+    for headers in ({credential: "of-ben"}, {credential: "of-ana"}, {}):
+        assert IDEMPOTENCY_REPLAYED_HEADER not in _post(client, **headers).headers
+    assert endpoint.calls == 4
+
+
+def test_an_endpoint_may_ask_for_anonymous_callers_to_be_replayed(endpoint: Accounts) -> None:
+    client = _client(endpoint)
+    first, again = _post(client, path="/open/sign-up"), _post(client, path="/open/sign-up")
     assert again.json() == first.json()
-    assert _post(client, body="another").status_code == 422
+    assert again.headers[IDEMPOTENCY_REPLAYED_HEADER] == "true"
+    assert _post(client, path="/open/sign-up", body="another").status_code == 422
 
 
-@pytest.mark.parametrize("credential", ["authorization", "cookie"])
-def test_a_credential_the_chain_did_not_recognize_still_separates_callers(endpoint: Accounts, credential: str) -> None:
+def test_the_same_user_in_another_tenant_makes_another_request(endpoint: Accounts) -> None:
     client = _client(endpoint)
-    _post(client, **{credential: "session=one"})
-    other = _post(client, **{credential: "session=two"})
-    assert IDEMPOTENCY_REPLAYED_HEADER not in other.headers
-    assert endpoint.calls == 2
+    _post(client, x_user="ana", x_tenant_id="north")
+    assert _post(client, x_user="ana", x_tenant_id="south").json()["call"] == 2
+    assert _post(client, x_user="ana", x_tenant_id="north").json()["call"] == 1
+
+
+def test_the_tenant_of_the_signed_in_user_counts(endpoint: Accounts) -> None:
+    client = _client(endpoint)
+    _post(client, x_user="ana@north")
+    assert _post(client, x_user="ana@south").json()["call"] == 2
+
+
+def test_the_same_body_as_another_content_type_is_another_request(endpoint: Accounts) -> None:
+    client = _client(endpoint)
+    _post(client, x_user="ana", content_type="application/json")
+    assert _post(client, x_user="ana", content_type="text/plain").status_code == 422
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_a_refusal_is_not_replayed_once_the_caller_is_allowed(endpoint: Accounts, status: int) -> None:
+    client = _client(endpoint)
+    endpoint.status = status
+    assert _post(client, x_user="ana").status_code == status
+    endpoint.status = 201
+    assert _post(client, x_user="ana").status_code == 201
 
 
 class RecordingCache(InMemoryCache):
