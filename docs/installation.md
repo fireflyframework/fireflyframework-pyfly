@@ -61,6 +61,9 @@ pyfly doctor
 
 PyFly requires Python 3.12 or later for modern type hint features (`type` statement, `TypeVar` improvements, and performance optimizations).
 
+CI runs the test suite on Python 3.12, 3.13, 3.14, and 3.15. On Python 3.15, leave out the `agentic-vectorstores-chroma`
+and `agentic-all` extras: Chroma needs `onnxruntime`, which has no wheel for that release yet.
+
 **macOS:**
 ```bash
 brew install python@3.12

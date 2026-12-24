@@ -36,9 +36,11 @@ from tests.support.backend_matrix import (
     MYSQL,
     PG,
     RELATIONAL_LANES,
+    SERVER_SPECS,
     SQLITE_FILE,
     MongoBackend,
     RelationalBackend,
+    start_server,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -263,3 +265,40 @@ def test_the_asyncmy_floor_is_the_oldest_release_the_lanes_were_run_on() -> None
     floor = _requirement(_pyproject()["project"]["optional-dependencies"]["mysql"], "asyncmy")
     assert floor.specifier.contains(str(_ASYNCMY_PROVEN)), f"{floor} excludes {_ASYNCMY_PROVEN}, which works"
     assert not floor.specifier.contains("0.2.10"), f"{floor} admits 0.2.10, which has no Python 3.13 wheels"
+
+
+# ---------------------------------------------------------------------------
+# The PostgreSQL release a run uses
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def started_images(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The images the pg lane asks Docker for; no container starts."""
+    images: list[str] = []
+
+    def refuse(image: str) -> None:
+        images.append(image)
+        raise RuntimeError("no container in this test")
+
+    monkeypatch.setattr("tests.support.backend_matrix.postgres_container", refuse)
+    monkeypatch.delenv("PYFLY_IT_POSTGRES_URL", raising=False)
+    return images
+
+
+def test_the_pg_lane_starts_the_release_that_the_environment_names(
+    monkeypatch: pytest.MonkeyPatch, started_images: list[str]
+) -> None:
+    monkeypatch.setenv("PYFLY_IT_POSTGRES_IMAGE", "postgres:19-alpine")
+    with pytest.raises(RuntimeError, match="no container"):
+        start_server(PG)
+    assert started_images == ["postgres:19-alpine"]
+
+
+def test_the_pg_lane_starts_its_usual_release_when_the_environment_names_none(
+    monkeypatch: pytest.MonkeyPatch, started_images: list[str]
+) -> None:
+    monkeypatch.delenv("PYFLY_IT_POSTGRES_IMAGE", raising=False)
+    with pytest.raises(RuntimeError, match="no container"):
+        start_server(PG)
+    assert started_images == [SERVER_SPECS[PG].image]
