@@ -45,6 +45,10 @@ class PyFlyException(Exception):
         context: Arbitrary key-value pairs for error context and debugging.
     """
 
+    #: What the application's own caller is told instead of the message and the context, for an error whose message
+    #: names something that caller must not learn, such as the address of an internal call. ``None``: the message.
+    public_message: str | None = None
+
     def __init__(
         self,
         message: str,

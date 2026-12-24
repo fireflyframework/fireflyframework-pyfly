@@ -27,9 +27,14 @@ from pyfly.kernel.exceptions import InfrastructureException
 
 
 class ServiceClientException(InfrastructureException):
-    """Base for all declarative/REST service-client errors."""
+    """Base for all declarative/REST service-client errors.
+
+    The message, *url* and *body* tell the application, and its log, which call failed. They hold the path with its
+    values and, with a full address, the host and the query, so the application's own caller is told *public_message*
+    instead."""
 
     retryable: bool = False
+    public_message = "Upstream service error"
 
     def __init__(
         self,

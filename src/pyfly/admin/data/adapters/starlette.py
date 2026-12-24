@@ -181,7 +181,8 @@ class DataAdminRoutes:
                 status,
                 getattr(request.state, "transaction_id", ""),
             )
-            return JSONResponse({"error": str(exc), "errors": exc.context.get("errors", [])}, status_code=status)
+            message = exc.public_message or str(exc)
+            return JSONResponse({"error": message, "errors": exc.context.get("errors", [])}, status_code=status)
         except Exception:
             _logger.exception("admin_data_failure")
             return JSONResponse({"error": "Internal data administration error"}, status_code=500)
