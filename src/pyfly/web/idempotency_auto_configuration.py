@@ -31,7 +31,8 @@ cache entries: clearing the cache (the admin's "evict all",
 retried request is still replayed instead of running again.
 
 TTL defaults to 86 400 s (24 h) and is overridable via
-``pyfly.web.idempotency.ttl-seconds``.
+``pyfly.web.idempotency.ttl-seconds``. A request keeps its key while it runs for
+at most ``pyfly.web.idempotency.claim-seconds`` (300).
 """
 
 from __future__ import annotations
@@ -80,4 +81,7 @@ class IdempotencyFilterAutoConfiguration:
             )
 
         ttl_seconds = int(config.get("pyfly.web.idempotency.ttl-seconds", 86400))
-        return IdempotencyWebFilter(cache=dedicated_cache(cache, IDEMPOTENCY_CACHE), ttl_seconds=ttl_seconds)
+        claim_seconds = int(config.get("pyfly.web.idempotency.claim-seconds", 300))
+        return IdempotencyWebFilter(
+            cache=dedicated_cache(cache, IDEMPOTENCY_CACHE), ttl_seconds=ttl_seconds, claim_seconds=claim_seconds
+        )

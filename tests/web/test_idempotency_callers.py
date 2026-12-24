@@ -191,5 +191,5 @@ class RecordingCache(InMemoryCache):
 def test_the_stored_entry_names_neither_the_caller_nor_the_key(endpoint: Accounts) -> None:
     cache = RecordingCache()
     _post(_client(endpoint, cache=cache), x_user="ana")
-    assert len(cache.keys) == 1
-    assert "ana" not in cache.keys[0] and "k1" not in cache.keys[0]
+    (name,) = set(cache.keys)
+    assert "ana" not in name and "k1" not in name

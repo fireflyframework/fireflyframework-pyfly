@@ -21,9 +21,17 @@ For mutating methods (POST, PUT, PATCH, DELETE) that carry an
    query string and body), it is returned immediately with an
    ``Idempotency-Replayed: true`` header. The same key for another request is
    refused with 422 (``IDEMPOTENCY_KEY_REUSED``).
-3. Otherwise the request is forwarded to the handler, the response is cached
-   (when it is a finite, buffered response), and the response is returned to
-   the caller.
+3. Otherwise the filter claims the key, forwards the request to the handler,
+   stores the response in place of the claim (when it is a finite, buffered
+   response), and returns it to the caller. A request that finds the claim of
+   another one is refused with 409 (``IDEMPOTENCY_KEY_IN_PROGRESS``), so of
+   two requests at the same instant only one reaches the handler.
+
+**Claims.** The claim is written with the cache's atomic ``put_if_absent``, and
+released when there is no response to store: the handler failed, was refused,
+was cancelled or streamed its answer. The claim of a process that died ends
+after ``claim_seconds``; a handler that runs longer than that is not protected
+from a second one.
 
 **The caller.** The filter runs after every built-in authentication filter and
 after the URL authorization rules, so a stored answer only ever goes to a
@@ -38,7 +46,7 @@ asks for such callers to share their answers.
 allowed the next time.
 
 Streaming / unbounded responses (detected by an absent or empty ``.body``
-attribute) are passed through without caching so SSE / chunked downloads are
+attribute, on a status that may have a body) are passed through without caching so SSE / chunked downloads are
 never broken.
 
 Routes decorated with ``@disable_idempotency`` are excluded. The filter runs
@@ -51,6 +59,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import secrets
 from datetime import timedelta
 from typing import Any
 
@@ -58,6 +67,7 @@ from starlette.responses import Response
 
 from pyfly.cache.ports.outbound import CacheAdapter
 from pyfly.container.ordering import HIGHEST_PRECEDENCE
+from pyfly.data.transaction.template import run_shielded, shielded
 from pyfly.observability.correlation import get_tenant_id
 from pyfly.web.adapters.starlette.errors import error_response
 from pyfly.web.adapters.starlette.route_matching import matched_endpoints
@@ -96,9 +106,12 @@ _CACHEABLE_HEADERS = frozenset(
     }
 )
 
+#: Statuses whose answer has no body by definition.
+_BODILESS: frozenset[int] = frozenset({204, 205})
+
 # Payload stored in the cache for each idempotent response.
 # Keys: "status" (int), "headers" (dict[str, str]), "body" (str — base64 or text), "request" (the digest of
-# the request it answered).
+# the request it answered). While the request runs, the entry is its claim: "claim" (a random token), "request".
 _CachePayload = dict[str, Any]
 
 
@@ -141,6 +154,8 @@ def _extract_body(response: Response) -> bytes | None:
     signal that caching should be skipped.
     """
     body: bytes | None = getattr(response, "body", None)
+    if response.status_code in _BODILESS:
+        return b""
     if not body:
         # Empty bytes b"" is falsy — treat as non-cacheable rather than caching
         # an empty payload that might mask a streaming response.
@@ -198,15 +213,20 @@ class IdempotencyWebFilter(OncePerRequestFilter):
             store and retrieve cached response payloads.
         ttl_seconds: Time-to-live for cached responses in seconds.
             Defaults to 86 400 (24 hours).
+        claim_seconds: Longest time a request keeps its key while it runs; it
+            must be longer than the slowest handler. Defaults to 300.
     """
 
     __pyfly_order__ = HIGHEST_PRECEDENCE + 360
 
     exclude_patterns = ["/actuator/*", "/health", "/ready"]
 
-    def __init__(self, cache: CacheAdapter, ttl_seconds: int = 86400) -> None:
+    def __init__(self, cache: CacheAdapter, ttl_seconds: int = 86400, claim_seconds: int = 300) -> None:
+        if claim_seconds <= 0:
+            raise ValueError(f"claim_seconds must be positive, got {claim_seconds}")
         self._cache = cache
         self._ttl = timedelta(seconds=ttl_seconds)
+        self._claim_ttl = timedelta(seconds=claim_seconds)
         self._told_unprotected = False
 
     async def do_filter(self, request: Any, call_next: CallNext) -> Any:
@@ -233,59 +253,90 @@ class IdempotencyWebFilter(OncePerRequestFilter):
                 return await call_next(request)
             caller = ["anonymous", _tenant(request)]
 
-        path: str = request.url.path
         cache_key: str = _build_cache_key(request, idempotency_key, caller)
         request_digest: str = await _request_digest(request)
 
-        # -- Cache hit → replay ---------------------------------------------------
-        cached: _CachePayload | None = await self._cache.get(cache_key)
-        if cached is not None:
-            if cached.get("request") != request_digest:
-                return error_response(
-                    request,
-                    422,
-                    "This Idempotency-Key was already used for a different request.",
-                    code="IDEMPOTENCY_KEY_REUSED",
-                )
-            _logger.debug("idempotency replay: %s %s key=%s", method, path, idempotency_key)
-            return _reconstruct(cached)
+        # -- Claim the key, or answer what its entry says ---------------------------
+        claim: _CachePayload = {"claim": secrets.token_hex(16), "request": request_digest}
+        if not await self._cache.put_if_absent(cache_key, claim, ttl=self._claim_ttl):
+            stored: _CachePayload | None = await self._cache.get(cache_key)
+            if stored is not None:
+                return self._answer(request, stored, request_digest)
+            # The other request ended meanwhile, with nothing to store.
+            if not await self._cache.put_if_absent(cache_key, claim, ttl=self._claim_ttl):
+                return self._in_progress(request)
 
-        # -- Cache miss → call the handler ----------------------------------------
-        response: Response = await call_next(request)
-
-        # 5xx responses are transient errors, and a refusal may be lifted: never cache them, so that
-        # retries re-execute the handler rather than replaying the error.
-        if response.status_code >= 500 or response.status_code in _NEVER_STORED:
-            _logger.debug(
-                "idempotency: skipping cache for %s %s — status %d",
-                method,
-                path,
-                response.status_code,
-            )
-            return response
-
-        body = _extract_body(response)
-        if body is not None:
-            payload = {**_serialize(response, body), "request": request_digest}
-            try:
-                # Validate the payload is JSON-serializable before storing it.
-                json.dumps(payload)
-                await self._cache.put(cache_key, payload, ttl=self._ttl)
-            except (TypeError, ValueError) as exc:
-                _logger.warning(
-                    "idempotency: skipping cache for %s %s — payload not serializable: %s",
-                    method,
-                    path,
-                    exc,
-                )
+        # -- Ours → call the handler, and keep its answer in place of the claim -----
+        try:
+            response: Response = await call_next(request)
+        except BaseException:
+            await run_shielded(self._release(cache_key, claim))
+            raise
+        payload = self._storable(request, response)
+        if payload is None:
+            await run_shielded(self._release(cache_key, claim))
         else:
-            _logger.debug(
-                "idempotency: skipping cache for %s %s — streaming/empty response",
-                method,
-                path,
-            )
-
+            await shielded(self._store(cache_key, claim, {**payload, "request": request_digest}))
         return response
+
+    def _answer(self, request: Any, stored: _CachePayload, request_digest: str) -> Response:
+        """The answer to a request whose key has an entry: a claim, or the response of an earlier request."""
+        if stored.get("request") != request_digest:
+            return error_response(
+                request,
+                422,
+                "This Idempotency-Key was already used for a different request.",
+                code="IDEMPOTENCY_KEY_REUSED",
+            )
+        if "claim" in stored:
+            return self._in_progress(request)
+        _logger.debug("idempotency replay: %s %s", request.method, request.url.path)
+        return _reconstruct(stored)
+
+    @staticmethod
+    def _in_progress(request: Any) -> Response:
+        response = error_response(
+            request,
+            409,
+            "A request with this Idempotency-Key is still running. Try again later.",
+            code="IDEMPOTENCY_KEY_IN_PROGRESS",
+        )
+        response.headers["Retry-After"] = "1"
+        return response
+
+    def _storable(self, request: Any, response: Response) -> _CachePayload | None:
+        """What to keep of *response*; ``None`` when a retry must run the handler again."""
+        # 5xx responses are transient errors, and a refusal may be lifted: replaying them would
+        # repeat the error for as long as the entry lives.
+        reason = None
+        payload: _CachePayload | None = None
+        if response.status_code >= 500 or response.status_code in _NEVER_STORED:
+            reason = f"status {response.status_code}"
+        elif (body := _extract_body(response)) is None:
+            reason = "streaming/empty response"
+        else:
+            payload = _serialize(response, body)
+        if reason is not None:
+            _logger.debug("idempotency: not storing %s %s — %s", request.method, request.url.path, reason)
+        return payload
+
+    async def _store(self, cache_key: str, claim: _CachePayload, payload: _CachePayload) -> None:
+        """Put *payload* in place of *claim*, unless the claim ended and another request holds the key now. The
+        handler has done its work: a cache that fails here is logged, and the caller still gets the response."""
+        try:
+            current = await self._cache.get(cache_key)
+            if current is None or current == claim:
+                await self._cache.put(cache_key, payload, ttl=self._ttl)
+        except Exception:  # noqa: BLE001 — logged
+            _logger.exception("idempotency_store_failed")
+
+    async def _release(self, cache_key: str, claim: _CachePayload) -> None:
+        """Give the key back; if the cache fails, the claim ends on its own."""
+        try:
+            if await self._cache.get(cache_key) == claim:
+                await self._cache.evict(cache_key)
+        except Exception:  # noqa: BLE001 — logged
+            _logger.warning("idempotency_release_failed", exc_info=True)
 
     def _tell_unprotected(self, request: Any) -> None:
         """Say once that clients send keys the filter cannot use, because nobody authenticated them."""

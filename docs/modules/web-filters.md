@@ -355,7 +355,7 @@ class IdempotencyWebFilter(OncePerRequestFilter):
     __pyfly_order__ = HIGHEST_PRECEDENCE + 360
     exclude_patterns = ["/actuator/*", "/health", "/ready"]
 
-    def __init__(self, cache: CacheAdapter, ttl_seconds: int = 86400) -> None:
+    def __init__(self, cache: CacheAdapter, ttl_seconds: int = 86400, claim_seconds: int = 300) -> None:
         ...
 
     async def do_filter(self, request, call_next):
@@ -364,7 +364,8 @@ class IdempotencyWebFilter(OncePerRequestFilter):
         # Idempotency-Key present on mutating method:
         #   cache hit, same request     → replay stored response + Idempotency-Replayed: true
         #   cache hit, another request  → 422 IDEMPOTENCY_KEY_REUSED
-        #   cache miss → execute handler, cache the response (not a 401, 403, 429 or 5xx)
+        #   another one is running      → 409 IDEMPOTENCY_KEY_IN_PROGRESS
+        #   cache miss → claim the key, execute handler, cache the response (not a 401, 403, 429 or 5xx)
         ...
 ```
 
@@ -377,10 +378,11 @@ class IdempotencyWebFilter(OncePerRequestFilter):
 | No authenticated caller, and the handler is not marked `@allow_anonymous_idempotency` | Pass through: nothing is stored or replayed. The warning `idempotency_key_ignored` says so once |
 | Mutating method + key, **cache hit**, same query string, `Content-Type` and body | Reconstruct and return the stored response immediately with `Idempotency-Replayed: true` header |
 | Mutating method + key, **cache hit**, another query string, `Content-Type` or body | Refuse with 422 and the code `IDEMPOTENCY_KEY_REUSED`; the handler does not run |
-| Mutating method + key, **cache miss** | Execute the handler; cache the response (unless its status is 401, 403, 429 or 5xx); return the live response |
+| Mutating method + key, **another request with it is running** | Refuse with 409, the code `IDEMPOTENCY_KEY_IN_PROGRESS` and `Retry-After`; the handler does not run |
+| Mutating method + key, **cache miss** | Claim the key and execute the handler; cache the response (unless its status is 401, 403, 429 or 5xx); return the live response |
 | Handler annotated with `@disable_idempotency` | Execute the handler; response is **never** stored |
 | Handler returns a 401, 403, 429 or 5xx status | Execute the handler; response is **never** stored (retries re-execute the handler) |
-| Streaming / empty response body | Pass through without caching |
+| Streaming response, or an empty body on a status other than 204 and 205 | Pass through without caching |
 
 **Whose answer a key replays.** A key belongs to the HTTP method, the path, the authenticated user
 (`security_context.user_id`) and the tenant (the principal's `tenant` attribute and the `X-Tenant-Id` of the request),
@@ -390,6 +392,12 @@ and the URL authorization rules: a request that is not allowed is refused, never
 The filter knows only the callers the security layer authenticated. An endpoint that checks an API key or a header of
 a proxy itself gets every request, and no stored answer. To give such callers idempotency, authenticate them in a
 filter that sets `request.state.security_context`, with an order below `HIGHEST_PRECEDENCE + 360`.
+
+**Two requests at the same instant.** The filter claims the key in the cache before the handler runs, so of a double
+click, or a retry sent before the first answer came, one runs and the other gets 409. The claim is given back when the
+request fails, is refused, is cancelled or streams its answer. When a process dies half way, its claim ends after
+`claim-seconds`, and a retry runs again: set it above the time of your slowest handler. Processes must share the
+cache for this, on Redis or PostgreSQL; the in-memory one protects a single process.
 
 **Anonymous callers.** A public endpoint, such as a sign-up form, can ask for its answers to be replayed to callers
 nobody authenticated:
@@ -420,6 +428,7 @@ pyfly:
     idempotency:
       enabled: true          # required — filter is inactive by default
       ttl-seconds: 86400     # optional — default 86400 (24 hours)
+      claim-seconds: 300     # optional — the longest a request keeps its key while it runs
   cache:
     enabled: true            # a CacheAdapter bean must be present
 ```
@@ -457,6 +466,8 @@ shared one response, and the filter answered before the OAuth2 resource server a
   upgrade runs again, once.
 - A client that reuses a key for a different request now gets 422 instead of the earlier response.
 - `@disable_idempotency` on a controller method now works; it had no effect there.
+- Two requests with one key at the same instant used to run both. The second one now gets 409: a client that retries
+  before the first answer must treat it as "try again later".
 
 **Source:**
 - `src/pyfly/web/adapters/starlette/filters/idempotency_filter.py`

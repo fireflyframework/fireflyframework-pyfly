@@ -500,9 +500,9 @@ buckets per call, skips locked rows, and is also attempted periodically during a
 For an idle store, schedule bounded maintenance explicitly; PostgreSQL is not a TTL
 engine and expired rows can remain physically stored until cleanup or next use.
 
-The existing HTTP idempotency filter remains a response replay cache, not an atomic
-execution reservation. The resilience `RateLimiter` remains a process-local token
-bucket. Applications opt into this port to build distributed admission and ownership;
+The HTTP idempotency filter reserves a key with `put_if_absent` while its request runs, for
+at most `pyfly.web.idempotency.claim-seconds`, and then keeps the response in its place.
+The resilience `RateLimiter` remains a process-local token bucket. Applications opt into this port to build distributed admission and ownership;
 changing the cache default does not silently upgrade those other contracts.
 
 ---
