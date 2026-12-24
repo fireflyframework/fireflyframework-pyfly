@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import signal
 import subprocess
 import sys
 import threading
@@ -610,6 +611,7 @@ def test_real_console_diagnostics_are_bounded(sink: str, failed: bool, shape: st
     script = r"""
 import logging
 import sys
+import time
 from pyfly.core.config import Config
 from pyfly.logging.structlog_adapter import StructlogAdapter
 from pyfly.feature_flags.hooks import ExposureEventHook, MetricsHook
@@ -660,6 +662,12 @@ elif sink == "publisher":
 else:
     hooks = [ExposureEventHook(publisher), MetricsHook(recorder)]
     default = value
+# From here the work takes milliseconds. A limit on processor time stops it when it does not, and a busy machine cannot
+# reach that limit by being slow.
+if sys.platform != "win32":
+    import resource
+    seconds = int(time.process_time()) + 3
+    resource.setrlimit(resource.RLIMIT_CPU, (seconds, resource.getrlimit(resource.RLIMIT_CPU)[1]))
 with bound_client(Provider(), hooks=hooks) as client:
     details = client.get_object_details("graph", default)
 assert details.value is default
@@ -683,11 +691,13 @@ print("bounded-diagnostics-ok")
             [sys.executable, "-c", script, sink, str(failed), shape],
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=120,  # to start Python and import pyfly on a loaded machine; the script limits the work itself
             check=False,
         )
     except subprocess.TimeoutExpired:
-        pytest.fail(f"{sink} diagnostics exceeded five seconds", pytrace=False)
+        pytest.fail(f"{sink} diagnostics did not end in two minutes", pytrace=False)
+    if completed.returncode == -getattr(signal, "SIGXCPU", 0):
+        pytest.fail(f"{sink} diagnostics are not bounded: they used three seconds of processor", pytrace=False)
     assert completed.returncode == 0, completed.stderr[-2000:]
     assert "bounded-diagnostics-ok" in completed.stdout
     assert {"budget": "snapshot_budget_exceeded", "metric": "metric_recording_failed", "publisher": "publisher_failed"}[

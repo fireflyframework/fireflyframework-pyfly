@@ -3,18 +3,20 @@
 import json
 from uuid import NAMESPACE_URL, uuid5
 
-import chromadb
 import pytest
-from chromadb.config import Settings
 
 from pyfly.agentic.exceptions import VectorStoreError
 from pyfly.agentic.vectorstores.chroma_store import ChromaVectorStore
 from pyfly.agentic.vectorstores.types import VectorDocument
 
+chromadb = pytest.importorskip("chromadb", reason="Chroma needs onnxruntime, which has no wheel for Python 3.15 yet")
+
 
 @pytest.fixture
 def backend(tmp_path):
-    client = chromadb.PersistentClient(path=str(tmp_path / "chroma"), settings=Settings(anonymized_telemetry=False))
+    client = chromadb.PersistentClient(
+        path=str(tmp_path / "chroma"), settings=chromadb.config.Settings(anonymized_telemetry=False)
+    )
     store = ChromaVectorStore(collection_name="tenant-test", client=client)
     return store, client.get_collection("tenant-test")
 

@@ -30,7 +30,7 @@ matching `PYFLY_IT_*` env var — the fixture then uses your URL and starts no c
 | Fixture | Scope | Env override | docker-compose service |
 |---|---|---|---|
 | `pg_url` | one container per test | `PYFLY_IT_POSTGRES_URL` | postgres |
-| `pg_server_url` | session, PostgreSQL 17 | `PYFLY_IT_POSTGRES_URL` | postgres |
+| `pg_server_url` | session, PostgreSQL 17 by default | `PYFLY_IT_POSTGRES_URL` | postgres |
 | `mysql_url`, `mysql_server_url` | session, MySQL 8 | `PYFLY_IT_MYSQL_URL` | mysql |
 | `mariadb_server_url` | session, MariaDB 11 | `PYFLY_IT_MARIADB_URL` | mariadb |
 | `mongo_url` | session, standalone MongoDB 7 | `PYFLY_IT_MONGO_URI` | mongodb |
@@ -38,6 +38,10 @@ matching `PYFLY_IT_*` env var — the fixture then uses your URL and starts no c
 | `redis_url` | one container per test | `PYFLY_IT_REDIS_URL` | redis |
 | `kafka_url` | session | `PYFLY_IT_KAFKA_BOOTSTRAP` | kafka |
 | `amqp_url` | session | `PYFLY_IT_AMQP_URL` | rabbitmq |
+
+Set `PYFLY_IT_POSTGRES_IMAGE` to run the PostgreSQL tests on another release, for example
+`PYFLY_IT_POSTGRES_IMAGE=postgres:19-alpine`. The pgvector tests read `PYFLY_IT_PGVECTOR_IMAGE`. CI runs the
+lane on PostgreSQL 17, 18, and 19.
 
 The `*_server_url` fixtures point at an account that may create databases (the container superuser,
 or root on MySQL/MariaDB), because the backend matrix creates a database per test on them. An override
@@ -52,7 +56,7 @@ lane, each time on a database of its own that is dropped afterwards:
 | Lane | Backend | Marker | Runs in |
 |---|---|---|---|
 | `sqlite-file` | SQLite file in `tmp_path`, `PRAGMA foreign_keys=ON` | `sqlite_file` | the default suite |
-| `pg` | PostgreSQL 17, asyncpg | `pg` + `integration` | `-m integration` |
+| `pg` | PostgreSQL 17 by default, asyncpg | `pg` + `integration` | `-m integration` |
 | `mysql` | MySQL 8, asyncmy, pool pre-ping on | `mysql` + `integration` | `-m integration` |
 | `mariadb` | MariaDB 11, asyncmy, pool pre-ping on | `mariadb` + `integration` | `-m integration` |
 

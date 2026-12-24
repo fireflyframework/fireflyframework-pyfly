@@ -20,7 +20,7 @@ gets an isolated database of its own:
 Lane                    Backend                                                             Runs in
 ======================  ==================================================================  ===========
 ``sqlite-file``         SQLite on a file in the test's ``tmp_path``, foreign keys ON        fast suite
-``pg``                  PostgreSQL 17 (asyncpg), a fresh database per test                  integration
+``pg``                  PostgreSQL (asyncpg), a fresh database per test                     integration
 ``mysql``               MySQL 8 (asyncmy), a fresh database per test, pool pre-ping ON      integration
 ``mariadb``             MariaDB 11 (asyncmy), a fresh database per test, pool pre-ping ON   integration
 ======================  ==================================================================  ===========
@@ -150,6 +150,9 @@ SERVER_SPECS: dict[str, ServerSpec] = {
     MARIADB: ServerSpec(MARIADB, "MariaDB", "mariadb:11", "PYFLY_IT_MARIADB_URL", "mariadb+asyncmy"),
 }
 
+PG_IMAGE_ENV_VAR = "PYFLY_IT_POSTGRES_IMAGE"
+"""Names another PostgreSQL image for a run; CI runs the pg lane once per supported major release with it."""
+
 MONGO_IMAGE = "mongo:7"
 MONGO_ENV_VAR = "PYFLY_IT_MONGO_RS_URI"
 
@@ -199,7 +202,7 @@ def start_server(lane: str) -> RunningServer:
     if override:
         return RunningServer(lane, _with_driver(override, spec.drivername))
     if lane == PG:
-        container = postgres_container(spec.image)
+        container = postgres_container(os.environ.get(PG_IMAGE_ENV_VAR) or spec.image)
     elif lane == MYSQL:
         container = mysql_container(spec.image, username="root", password="pyfly", dbname="pyfly")
     else:
@@ -473,7 +476,7 @@ def _serve(lane: str) -> Iterator[str]:
 
 @pytest.fixture(scope="session")
 def pg_server_url() -> Iterator[str]:
-    """Admin URL of the PostgreSQL 17 server shared by the whole run (superuser, default database)."""
+    """Admin URL of the PostgreSQL server shared by the whole run (superuser, default database)."""
     yield from _serve(PG)
 
 
