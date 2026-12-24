@@ -6,7 +6,7 @@ El equipo de soporte de Lumen necesita explicar la política de revisión de wal
 
 El ejemplo completo está en `samples/agentic-book`. Utiliza el `TestModel` real de Pydantic AI para producir respuestas deterministas sin credenciales ni solicitudes a proveedores. Permite repetir las pruebas con Python 3.12 y 3.13; no demuestra la precisión, el coste o la latencia de un modelo de producción. Los datos, identificadores de política y efectos son ficticios.
 
-Esta versión utiliza Pydantic AI 2.59.0 y adapta la ejecución opcional en
+Esta versión utiliza Pydantic AI 2.84.0 y adapta la ejecución opcional en
 sandbox a Monty 0.0.23. La evaluación opcional conserva Ragas 0.2.6, el adaptador
 compatible LangChain community 0.3 y datasets >=5.0.1. Resuelve el grafo completo
 de la aplicación: versiones posteriores de Ragas y datasets tienen conflictos
