@@ -12,7 +12,7 @@ try:
 except ImportError:
     glm = None  # type: ignore[assignment]
 
-from pyfly.agentic._credential_address import admitted_address
+from pyfly.agentic._credential_address import admitted_address, require_plain_parts
 from pyfly.agentic.embeddings.base import BaseEmbedder
 from pyfly.agentic.exceptions import EmbeddingProviderError
 
@@ -42,6 +42,7 @@ class GoogleEmbedder(BaseEmbedder):
                 "The 'google-generativeai' package is required for GoogleEmbedder. "
                 "Install it with: pip install google-generativeai"
             )
+        require_plain_parts(type(self).__name__, model=model)
         address = admitted_address(
             "google-embeddings", "google", secret=api_key, base_url=None, name=type(self).__name__
         )

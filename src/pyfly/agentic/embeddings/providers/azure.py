@@ -11,7 +11,7 @@ try:
 except ImportError:
     AsyncAzureOpenAI = None  # type: ignore[assignment,misc]
 
-from pyfly.agentic._credential_address import admitted_address
+from pyfly.agentic._credential_address import admitted_address, require_plain_parts
 from pyfly.agentic.embeddings.base import BaseEmbedder
 from pyfly.agentic.exceptions import EmbeddingProviderError
 
@@ -43,6 +43,7 @@ class AzureEmbedder(BaseEmbedder):
         super().__init__(model=model, dimensions=dimensions, **kwargs)
         if AsyncAzureOpenAI is None:
             raise ImportError("The 'openai' package is required for AzureEmbedder. Install it with: pip install openai")
+        require_plain_parts(type(self).__name__, model=model, api_version=api_version)
         endpoint = admitted_address(
             "openai",
             "azure",

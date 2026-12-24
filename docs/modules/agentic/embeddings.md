@@ -106,6 +106,9 @@ breaks it raises `CredentialAddressError` before a client exists:
   `azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"]`, still uses the key of the environment.
 - **Neither**: the environment provides both.
 - **An empty `api_key`** is refused. Leave it out to use the environment.
+- **Headers of `OPENAI_CUSTOM_HEADERS`** go only with the key and the address of the environment.
+- **`region`, `api_version`, and an Azure or Google `model`** are plain names. A value that would
+  change the address is refused.
 
 > **Upgrading.** Earlier releases sent an explicit key to the address of the environment, and the
 > key of the environment to an explicit address. If an embedder now fails to build, pass

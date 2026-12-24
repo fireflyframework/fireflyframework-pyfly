@@ -10,6 +10,8 @@ refusal that says what is missing.
 
 * The caller's credential goes to the caller's address, or to the provider's own address.
 * The environment's credential goes to the environment's address, or to the provider's own address.
+* The headers that the environment adds to a client are credentials too, whatever their names.
+* A setting that becomes part of an address, such as a region, is a plain name and nothing else.
 
 A new client needs an entry in ``_CLIENTS``. The sweep in ``tests/agentic/unit/test_credential_destinations.py``
 fails until the module that builds it is classified and covered.
@@ -17,9 +19,9 @@ fails until the module that builds it is classified and covered.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -99,8 +101,6 @@ _CLIENTS: Mapping[str, _Client] = {
     ),
 }
 
-_CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "x-api-key", "api-key", "cookie"})
-
 
 def admitted_address(
     client: str, provider: str, *, secret: str | None, base_url: str | None, name: str, parameter: str = "base_url"
@@ -133,11 +133,11 @@ def admitted_address(
     if secret is None and (not base_url or _chosen_by_the_environment(base_url, source)):
         return base_url  # The environment chooses both.
 
-    header = _credential_header(entry.headers)
-    if header is not None:
+    if _adds_headers(entry.headers):
         raise CredentialAddressError(
-            f"{name}: {entry.headers} sets the {header} header, which would travel with the caller's own "
-            f"credential or to its {parameter}. Remove that header from the variable."
+            f"{name}: the headers of {entry.headers} belong to the address and the credential of the environment, "
+            f"and would travel with the caller's own credential or to its {parameter}. Remove the variable, or "
+            "leave both to the environment. A model takes headers of its own in settings={'extra_headers': ...}."
         )
     if secret is None:
         source = source or entry.other
@@ -167,19 +167,49 @@ def admitted_address(
     return source.own
 
 
+def require_plain_parts(name: str, **parts: str | None) -> None:
+    """Refuse a setting that an SDK pastes into an address and that could turn it into another one.
+
+    A region is part of a host name, and a project, a deployment or an API version part of a path or a query: an SDK
+    does not check them, so ``evil.example/#`` as a region would send the request, and its credential, elsewhere.
+
+    Raises:
+        CredentialAddressError: a part holds more than its own kind of name.
+    """
+    for part, value in parts.items():
+        if value and not _PLAIN[part].fullmatch(value):
+            raise CredentialAddressError(
+                f"{name}: {part} {value!r} is not a plain name. It becomes part of the address that receives the "
+                f"credential, so only {_ALLOWED[part]} are accepted."
+            )
+
+
+_NAME = r"[A-Za-z0-9_](?:[A-Za-z0-9._:@-]*[A-Za-z0-9_])?"
+_PLAIN: Mapping[str, re.Pattern[str]] = {
+    "region": re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"),
+    "project": re.compile(r"[a-z0-9](?:[a-z0-9.:-]*[a-z0-9])?"),
+    "api_version": re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"),
+    "model": re.compile(rf"{_NAME}(?:/{_NAME})*"),
+}
+_ALLOWED: Mapping[str, str] = {
+    "region": "lowercase letters, digits and hyphens",
+    "project": "lowercase letters, digits, hyphens, dots and colons",
+    "api_version": "letters, digits, hyphens, dots and underscores",
+    "model": "names of letters, digits and . _ : @ - separated by single slashes",
+}
+
+
 def _chosen_by_the_environment(address: str, source: _Source | None) -> bool:
     """Whether the caller only repeats the environment's address, as in ``azure_endpoint=os.environ[...]``."""
     variables = source.addresses if source is not None else ()
-    return any(address.rstrip("/") == (os.getenv(variable) or "").rstrip("/") for variable in variables)
+    chosen = {value.rstrip("/") for variable in variables if (value := os.getenv(variable))}
+    return address.rstrip("/") in chosen
 
 
-def _credential_header(variable: str) -> str | None:
-    """A credential header that the environment adds to every request of a client, if there is one."""
+def _adds_headers(variable: str) -> bool:
+    """Whether the environment adds headers to every request of a client.
+
+    A gateway can read its key from any header, so no list of names tells a credential from the rest.
+    """
     raw = os.getenv(variable, "") if variable else ""
-    names = [line.partition(":")[0] for line in raw.split("\n") if ":" in line]
-    try:
-        parsed = json.loads(raw) if raw else None  # Pinecone reads an object, the others one header a line
-    except ValueError:
-        parsed = None
-    names.extend(parsed if isinstance(parsed, dict) else ())
-    return next((header for name in names if (header := name.strip().lower()) in _CREDENTIAL_HEADERS), None)
+    return any(line.partition(":")[0].strip(' {"') and ":" in line for line in raw.split("\n"))

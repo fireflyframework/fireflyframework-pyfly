@@ -179,8 +179,14 @@ Anything else fails with `ModelBuildError` before a client exists:
 - **An empty credential**, inline or from a resolver. It never means the environment's key.
 - **A credential or a `base_url` on `google-vertex`**, which authenticates with the machine's
   own identity.
-- **A credential header in `ANTHROPIC_CUSTOM_HEADERS` or `OPENAI_CUSTOM_HEADERS`**
-  (`Authorization`, `x-api-key`, `api-key`, `Cookie`) beside a `credential` or a `base_url`.
+- **`ANTHROPIC_CUSTOM_HEADERS` or `OPENAI_CUSTOM_HEADERS`, whatever they hold**, beside a
+  `credential` or a `base_url`. A gateway can read its key from any header, so all of them belong
+  to the environment. State the headers of a specification in
+  `settings={"extra_headers": {...}}`.
+- **A setting that would change the address.** `region` (Bedrock, Vertex AI) takes lowercase
+  letters, digits, and hyphens; `project` also dots and colons; `api_version` (Azure) letters,
+  digits, hyphens, dots, and underscores. A Google, Vertex AI, or Azure `model` is one or more
+  plain names separated by `/`. The SDKs paste these values into a host name or a path.
 
 A `base_url` that only repeats the environment's address, such as
 `base_url=os.environ["AZURE_OPENAI_ENDPOINT"]`, still belongs to the environment and uses its key.
@@ -189,16 +195,18 @@ A `base_url` that only repeats the environment's address, such as
 Some values are not credentials and keep their usual behavior:
 
 - On Bedrock, a role or key pair of the machine signs a request to `base_url`, such as a private
-  endpoint. Its secret does not travel. Region and profile settings keep their AWS meaning.
-- Other headers of those two variables, `OPENAI_ORG_ID`, and `OPENAI_PROJECT_ID` are sent with
-  every request, whatever its credential.
+  endpoint. Its secret does not travel; a session token does, and is useless without the secret. Region and profile settings keep their AWS meaning.
+- `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` are identifiers. The OpenAI SDK sends them with every
+  request, also to a `base_url`.
 
-The clients never follow a redirect to another address.
+The clients never follow a redirect to another address. The builders in `BUILDERS` apply the same
+rule as `ModelFactory`.
 
 > **Upgrading.** Earlier releases let the environment redirect or replace an explicit credential,
 > and sent `OPENAI_API_KEY`, or `OPENROUTER_API_KEY` for OpenRouter, to the `base_url` of any
 > specification of those providers. If a build
-> now fails, state both parts on the specification: `base_url` for a gateway or an Azure resource
+> now fails, state both parts on the specification, and move the headers of a specification from
+> the environment to `extra_headers`: `base_url` for a gateway or an Azure resource
 > that was configured with a variable, and `credential` for an endpoint that used the key of the
 > environment.
 

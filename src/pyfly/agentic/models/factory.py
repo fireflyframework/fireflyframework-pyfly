@@ -45,7 +45,7 @@ from typing import Any, cast
 from pydantic_ai.models import Model
 from pydantic_ai.profiles import DEFAULT_PROFILE, ModelProfile, merge_profile
 
-from pyfly.agentic._credential_address import admitted_address
+from pyfly.agentic._credential_address import admitted_address, require_plain_parts
 from pyfly.agentic.exceptions import CredentialAddressError
 from pyfly.agentic.model_utils import detect_model_family
 from pyfly.agentic.models.claude import (
@@ -592,9 +592,7 @@ def _mistral(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) 
 
 Builder = Callable[[ModelSpec, "str | None", "ModelProfile | None"], Model]
 
-#: The class names a spec may ask for, and how to build each. A table rather than a chain of
-#: ``if`` statements, so an unknown class produces a message naming what IS known.
-BUILDERS: Mapping[str, Builder] = {
+_BUILDERS: Mapping[str, Builder] = {
     "AnthropicModel": _anthropic,
     "OpenAIChatModel": _openai_chat,
     "OpenAIResponsesModel": _openai_responses,
@@ -642,6 +640,41 @@ _CLIENT_BY_CLASS: Mapping[str, str] = {
 }
 
 
+def _admitted(spec: ModelSpec, secret: str | None, class_name: str) -> tuple[ModelSpec, str | None]:
+    """The spec with the address its credential may travel to, and the credential, or a refusal."""
+    name = f"{spec.provider}:{spec.model}"
+    if secret is None and spec.credential.kind != "none":
+        secret = ""  # The specification carries a credential, so nothing came back for it.
+    if spec.provider == "openrouter" and secret is None and not os.getenv("OPENROUTER_API_KEY"):
+        raise ModelBuildError("OpenRouter requires a credential or OPENROUTER_API_KEY")
+    try:
+        if spec.provider in {"google", "google-vertex", "azure", "azure-chat", "azure-responses"}:
+            require_plain_parts(name, model=spec.model, project=spec.project, api_version=spec.api_version)
+        if spec.provider in {"google-vertex", "bedrock"}:
+            require_plain_parts(name, region=spec.region)
+        address = admitted_address(
+            _CLIENT_BY_CLASS[class_name], spec.provider, secret=secret, base_url=spec.base_url, name=name
+        )
+    except CredentialAddressError as refusal:
+        raise ModelBuildError(str(refusal)) from None
+    if spec.provider == "openrouter":
+        secret = secret or os.environ["OPENROUTER_API_KEY"]
+    return replace(spec, base_url=address), secret
+
+
+def _admitting(class_name: str, build: Builder) -> Builder:
+    def build_admitted(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) -> Model:
+        return build(*_admitted(spec, secret, class_name), profile)
+
+    return build_admitted
+
+
+#: The class names a spec may ask for, and how to build each. A table rather than a chain of
+#: ``if`` statements, so an unknown class produces a message naming what IS known. Each builder
+#: decides first where the credential may travel.
+BUILDERS: Mapping[str, Builder] = {name: _admitting(name, build) for name, build in _BUILDERS.items()}
+
+
 class ModelFactory:
     """Builds pydantic-ai models from :class:`ModelSpec` descriptions.
 
@@ -664,10 +697,6 @@ class ModelFactory:
 
     def build_with_secret(self, spec: ModelSpec, secret: str | None) -> Model:
         """Construct the model with an already-resolved secret (or ``None``)."""
-        if secret is None and spec.credential.kind != "none":
-            secret = ""  # The specification carries a credential, so nothing came back for it.
-        if spec.provider == "openrouter" and secret is None and not os.getenv("OPENROUTER_API_KEY"):
-            raise ModelBuildError("OpenRouter requires a credential or OPENROUTER_API_KEY")
         class_name = spec.model_class or DEFAULT_CLASS_BY_PROVIDER.get(spec.provider)
         if spec.provider == "openrouter" and class_name not in {
             "OpenRouterModel",
@@ -698,21 +727,9 @@ class ModelFactory:
         if policy is not None:
             self._require_policy_support(spec, class_name, policy)
         profile = profile_for(spec)
-        try:
-            address = admitted_address(
-                _CLIENT_BY_CLASS[class_name],
-                spec.provider,
-                secret=secret,
-                base_url=spec.base_url,
-                name=f"{spec.provider}:{spec.model}",
-            )
-        except CredentialAddressError as refusal:
-            raise ModelBuildError(str(refusal)) from None
-        spec = replace(spec, base_url=address)
-        if spec.provider == "openrouter":
-            secret = secret or os.environ["OPENROUTER_API_KEY"]
         if policy is None:
             return builder(spec, secret, profile)
+        spec, secret = _admitted(spec, secret, class_name)
         if class_name in _POLICY_BUILDERS:
             return _POLICY_BUILDERS[class_name](spec, secret, profile, policy)
         from pyfly.agentic.models.adapters.openai_client import build_openai_model

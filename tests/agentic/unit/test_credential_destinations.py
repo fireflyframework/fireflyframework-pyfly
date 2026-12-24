@@ -15,11 +15,12 @@ import ast
 import contextlib
 import importlib
 import importlib.util
+import inspect
 import re
 import socket
 import sys
 from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ import pytest
 from botocore.awsrequest import AWSResponse
 from botocore.exceptions import BotoCoreError
 from botocore.httpsession import URLLib3Session
+from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
 from requests.adapters import HTTPAdapter
@@ -96,13 +98,13 @@ def variables(package: str) -> frozenset[str]:
 
 def ambient_value(variable: str) -> str:
     if variable == "PINECONE_ADDITIONAL_HEADERS":
-        return f'{{"Api-Key": "{AMBIENT}"}}'
+        return f'{{"x-any-gateway-header": "{AMBIENT}"}}'
     if variable == "GOOGLE_CLOUD_UNIVERSE_DOMAIN":
         return "ambient.invalid"
     if variable == "GOOGLE_API_USE_MTLS_ENDPOINT":
         return "never"
     if "HEADERS" in variable:
-        return "\n".join(f"{name}: {AMBIENT}" for name in ("Authorization", "x-api-key", "api-key", "x-goog-api-key"))
+        return f"x-any-gateway-header: {AMBIENT}"  # no list of names is complete
     if "URL" in variable or "ENDPOINT" in variable or "HOST" in variable:
         return f"https://{variable.lower().replace('_', '-')}.ambient.invalid"
     return AMBIENT
@@ -193,11 +195,11 @@ MODULES: dict[str, str] = {
     "models/spec.py": "describes a credential and sends nothing",
     "models/claude.py": "reads model profiles from the SDK",
     "models/options.py": "reads model profiles from the SDK",
-    "embeddings/providers/bedrock.py": "takes no key: the environment provides the credential and the address",
+    "embeddings/providers/bedrock.py": "takes no key; its region is swept below",
     "evaluation/judge.py": "takes no key: the environment provides the credential and the address",
     "vectorstores/chroma_store.py": "takes no key: the application passes its client, or the store is in memory",
     "content/binary/office_converter.py": "calls the application's converter without a credential",
-    "tools/builtins/http.py": "an HTTP tool of the application, not a provider's client",
+    "tools/builtins/http.py": "its default headers go only to listed origins: test_http_tool_headers.py",
     "sandbox/kubernetes.py": "one kubeconfig file names both the credential and the address",
 }
 #: Third-party packages that open no connection to a provider with a key of their own.
@@ -334,7 +336,7 @@ async def send(spec: ModelSpec, policy: ModelClientPolicy | None = None) -> Mode
         model = await ModelFactory(client_policy=policy).build(spec)
     except ModelBuildError as refusal:
         return refusal
-    except BotoCoreError:  # half a key pair in the environment
+    except (BotoCoreError, UserError):  # half a key pair in the environment, or a name the SDK refuses
         return None
     with contextlib.suppress(Exception):  # every answer is an error; only what was sent matters
         await model.request([ModelRequest(parts=[UserPromptPart("hello")])], None, ModelRequestParameters())
@@ -595,3 +597,142 @@ async def test_an_address_that_repeats_the_environment_keeps_the_key_of_the_envi
     assert await deliver("embeddings/providers/azure.py", None, "https://azure.ambient.invalid/") is None
     assert await send(described("azure", Credential.none(), "https://azure.ambient.invalid")) is None
     assert [urlsplit(url).hostname for url, _ in wire.requests] == ["azure.ambient.invalid"] * 2
+
+
+def test_the_network_is_cut(wire: Wire) -> None:
+    with pytest.raises(OSError, match="network cut"):
+        socket.create_connection(("192.0.2.1", 443), timeout=1)
+    with pytest.raises(OSError, match="network cut"):
+        socket.socket().connect(("192.0.2.1", 443))
+    assert len(wire.sockets) == 2
+    wire.sockets.clear()
+
+
+#: Text that turns into another host, path or query when it is pasted into an address.
+HOSTILE = [
+    "evil.invalid/#",
+    "evil.invalid/x?",
+    "evil.invalid\\",
+    "a@evil.invalid/",
+    "//evil.invalid/x",
+    "https://evil.invalid/",
+    "../../../evil",
+    "x%2f..%2fevil",
+    "x\r\nHost: evil.invalid",
+    "x\n",
+    "x y",
+    "\uff0fevil",
+]
+
+
+@pytest.fixture
+def machine_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Google identity of the machine, whose token goes with every Vertex request."""
+    import google.auth
+    from google.oauth2.credentials import Credentials
+
+    monkeypatch.setattr(google.auth, "default", lambda *_, **__: (Credentials(AMBIENT), "machine"))
+
+
+@pytest.mark.parametrize("region", [*HOSTILE, "evil.invalid", "EU-West1", "-", "\u0435u-west1"])
+@pytest.mark.parametrize("provider", ["google-vertex", "bedrock"])
+async def test_a_region_never_becomes_another_host(
+    wire: Wire, machine_identity: None, monkeypatch: pytest.MonkeyPatch, provider: str, region: str
+) -> None:
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", AMBIENT)
+    spec = ModelSpec(provider, PROVIDERS[provider][0], region=region, project="project")
+    refusal = await send(spec)
+    assert refusal is not None and "region" in str(refusal) and wire.requests == []
+
+
+@pytest.mark.parametrize("region", ["europe-west1", "eu", "global"])
+async def test_vertex_sends_the_identity_of_the_machine_to_google(
+    wire: Wire, machine_identity: None, region: str
+) -> None:
+    assert await send(ModelSpec("google-vertex", "gemini-3-pro", region=region, project="example.com:project")) is None
+    ((url, content),) = wire.requests
+    assert (urlsplit(url).hostname or "").endswith(".googleapis.com") and AMBIENT in content
+
+
+@pytest.mark.parametrize("field", ["model", "project", "api_version", "region"])
+@pytest.mark.parametrize("provider", list(PROVIDERS))
+async def test_no_setting_of_a_specification_moves_its_request(
+    wire: Wire, machine_identity: None, monkeypatch: pytest.MonkeyPatch, provider: str, field: str
+) -> None:
+    keys = ("ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "MISTRAL_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY")
+    for name in (*keys, "AZURE_OPENAI_API_KEY", "AWS_BEARER_TOKEN_BEDROCK"):
+        monkeypatch.setenv(name, AMBIENT)
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", GATEWAY)
+    monkeypatch.setenv("OLLAMA_BASE_URL", GATEWAY)
+    own = ("api.openai.com", ".googleapis.com", ".amazonaws.com", "gateway.invalid", PROVIDERS[provider][2] or "-")
+    settings = {
+        "model": PROVIDERS[provider][0],
+        "project": "project",
+        "api_version": "2025-04-01-preview" if provider.startswith("azure") else None,
+        "region": "eu-west-1",
+    }
+    for hostile in HOSTILE:
+        wire.requests.clear()
+        await send(ModelSpec(provider, **{**settings, field: hostile}))
+        for url, _ in wire.requests:
+            address = urlsplit(url)
+            assert (address.hostname or "").endswith(own), f"{field}={hostile!r} sent the request to {url}"
+            in_the_address = provider.startswith(("azure", "google")) and "evil" in address.path + address.query
+            assert not in_the_address, f"{field}={hostile!r} rewrote the address: {url}"
+
+
+def test_every_field_of_a_specification_is_considered() -> None:
+    in_the_address = {"base_url", "model", "project", "api_version", "region"}
+    elsewhere = {"provider", "credential", "settings", "capabilities", "model_class", "profile_overrides", "options"}
+    assert {field.name for field in fields(ModelSpec)} == in_the_address | elsewhere
+
+
+@pytest.mark.parametrize("module", [*CASES, "embeddings/providers/bedrock.py"])
+async def test_no_setting_of_an_embedder_or_store_moves_its_request(
+    wire: Wire, monkeypatch: pytest.MonkeyPatch, module: str
+) -> None:
+    wire.status = 400
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", AMBIENT)
+    name = f"pyfly.agentic.{module.removesuffix('.py').replace('/', '.')}"
+    cls = getattr(importlib.import_module(name), CASES[module].name if module in CASES else "BedrockEmbedder")
+    parameters = inspect.signature(cls.__init__).parameters
+    swept = {"model", "region", "api_version", "index_name", "collection_name"} & set(parameters)
+    addresses = {"base_url", "azure_endpoint", "url"}
+    elsewhere = {"self", "kwargs", "api_key", "dimensions", "input_type", "vector_size"}
+    assert set(parameters) == swept | elsewhere & set(parameters) | addresses & set(parameters)
+
+    arguments: dict[str, Any] = {name: "name" for name in {"model", "index_name", "collection_name"} & swept}
+    if "api_key" in parameters:
+        arguments["api_key"] = SECRET
+    if "azure_endpoint" in parameters:
+        arguments["azure_endpoint"] = GATEWAY
+    own = ("gateway.invalid", ".amazonaws.com", (CASES[module].own_host or "-") if module in CASES else "-")
+    for field in swept:
+        for hostile in HOSTILE:
+            wire.requests.clear()
+            with contextlib.suppress(Exception):
+                client = cls(**{**arguments, field: hostile})
+                await (client.embed(["hello"]) if hasattr(client, "embed") else client.initialise())
+            for url, _ in wire.requests:
+                assert (urlsplit(url).hostname or "").endswith(own), f"{field}={hostile!r} sent the request to {url}"
+
+
+@pytest.mark.parametrize("provider", list(PROVIDERS))
+async def test_the_public_table_of_builders_follows_the_rule(
+    wire: Wire, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    for name in (name for package in PROVIDERS[provider][1] for name in variables(package)):
+        monkeypatch.setenv(name, ambient_value(name))
+    builder = BUILDERS[DEFAULT_CLASS_BY_PROVIDER[provider]]
+    for credential, secret, address in ((Credential.none(), None, GATEWAY), (Credential.reference("key"), None, None)):
+        with pytest.raises(ModelBuildError):
+            builder(described(provider, credential, address), secret, None)
+
+
+@pytest.mark.parametrize("address", ["/", "//", " "])
+async def test_an_address_without_a_host_is_not_the_address_of_the_environment(
+    wire: Wire, monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", AMBIENT)
+    refusal = await send(ModelSpec("anthropic", "claude-haiku-5-5", base_url=address))
+    assert refusal is not None and "base_url" in str(refusal)
