@@ -38,7 +38,9 @@ class ModelClientPolicy:
     """Factory-owned SDK policy borrowing an application-owned native HTTP port.
 
     ``max_retries`` controls SDK retries, separately from the port's transport retry
-    policy. A supplied port must support incremental response contexts. Timeout is
+    policy. A supplied port must support incremental response contexts, and only the
+    OpenAI-compatible SDKs can borrow one; Anthropic and Bedrock take the retries and
+    the timeout. Timeout is
     the SDK request deadline; connect_timeout additionally caps native-port connection waits.
     """
 

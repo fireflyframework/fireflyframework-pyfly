@@ -212,9 +212,10 @@ SDK wrapper; the context owns the shared HTTP port. Incremental responses remain
 streamed through that port, with W3C context propagation and response cleanup on
 cancellation. The bridge suppresses pooled cookies and redirects.
 
-The policy supports OpenAI Chat, OpenAI Responses, Ollama, and OpenRouter. Other provider/policy
-combinations fail explicitly with `ModelBuildError`; omitting the policy preserves
-existing provider construction. Ollama retains its native profile and reads only
+The policy supports OpenAI Chat, OpenAI Responses, Ollama, and OpenRouter in full, and
+Anthropic and Bedrock without `http_client`: their SDKs own their transport and take
+`max_retries` and `timeout`. Other provider/policy combinations fail explicitly with
+`ModelBuildError`; omitting the policy preserves existing provider construction. Ollama retains its native profile and reads only
 its own endpoint/credential variables. `connect_timeout` requires a native port.
 An inline transient credential can be supplied with `Credential.api_key(secret)`;
 credential references require the injected resolver. Neither changes environment
@@ -228,6 +229,11 @@ retain the value for intentional credential handling; do not log those values.
 Agent output/tool retries. Pydantic AI per-call `model_settings={"max_retries": 0}`
 can override this default; applications requiring one provider attempt must own
 that setting and set native transport retries to zero as well.
+
+**Bedrock is different.** The Converse adapter ignores the per-call `max_retries` and warns
+about it, and its SDK makes up to five attempts by default. Attempts are fixed when the client
+is built, so ask for them through `ModelClientPolicy(max_retries=0)` or through
+`ModelSpec(settings={"max_retries": 0})`.
 
 ## OpenRouter
 
