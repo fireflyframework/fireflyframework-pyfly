@@ -296,7 +296,14 @@ order_id = await bus.send(CreateOrderCommand(customer_id="cust-1", items=["A"], 
 | `metrics` | `CqrsMetricsService \| None` | `None` |
 | `event_publisher` | `Any \| None` | `None` |
 
-Failures are wrapped in `CommandProcessingException`.
+Failures are wrapped in `CommandProcessingException`, which carries the original error as `cause`. The web layer
+answers with the original error: a `ResourceNotFoundException` a handler raised is a 404 with its own code, and an
+unexpected error is a 500 that does not show its text. An `@exception_handler` method sees the wrapper.
+
+**Upgrading to 26.12.01.** Every failed command or query used to be answered with 400 and the code
+`COMMAND_PROCESSING_ERROR` or `QUERY_PROCESSING_ERROR`, the text of an unexpected error included. A client that
+matched those codes now receives the code of the original error. Raise a `BusinessException` for a rule the caller
+broke: a plain `ValueError` is an unexpected error, as it is in a controller.
 
 ---
 
@@ -326,7 +333,8 @@ order = await bus.query(GetOrderQuery(order_id="ord-123"))
 | `cache_adapter` | `Any \| None` | `None` |
 | `default_cache_ttl` | `int` | `900` |
 
-Cache keys are prefixed with `:cqrs:`. Failures are wrapped in `QueryProcessingException`.
+Cache keys are prefixed with `:cqrs:`. Failures are wrapped in `QueryProcessingException`, and answered as the
+command bus's are.
 
 ---
 

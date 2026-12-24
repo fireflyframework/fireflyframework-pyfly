@@ -337,7 +337,7 @@ Third-party packages can register their own auto-configurations by adding entrie
 my-addon = "my_package.auto_configuration:MyAutoConfiguration"
 ```
 
-**The practical workflow:** During development, install `uv add "pyfly[full]"` (or `pip install pyfly[full]`) and everything auto-wires. In production Docker images, install only the extras you need (e.g., `pyfly[web,data-relational,cache]`) and the discovered auto-configurations bind exactly those adapters. You can always override any auto-configured adapter with explicit `provider` settings in `pyfly.yaml` or by registering your own bean.
+**The practical workflow:** During development, install the `full` extra and everything auto-wires. Take it from the GitHub release, as in [Installation](#installation): the package called `pyfly` on PyPI is another project. In production Docker images, install only the extras you need (e.g., `pyfly[web,data-relational,cache]`) and the discovered auto-configurations bind exactly those adapters. You can always override any auto-configured adapter with explicit `provider` settings in `pyfly.yaml` or by registering your own bean.
 
 ---
 
@@ -850,6 +850,8 @@ See **[`samples/lumen/`](samples/lumen/README.md)** for an end-to-end DDD micros
 ## Installation
 
 > **Note:** PyFly is distributed exclusively via [GitHub Releases](https://github.com/fireflyframework/fireflyframework-pyfly/releases). It is **not** published to PyPI.
+
+**Upgrading to v26.12.01:** two changes can stop the start of an existing application, and six change what it does. Read [Upgrading](docs/upgrading.md#to-261201) first.
 
 **Upgrading to v26.10.18:** Embedded launchers can call the public `pyfly.server.launch` boundary before application startup. CLI launch and development reload retain typed server settings, active profiles and the selected event loop. See the [server guide](docs/modules/server.md).
 

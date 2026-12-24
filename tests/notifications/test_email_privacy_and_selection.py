@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from pyfly.context import ApplicationContext
@@ -86,3 +88,17 @@ def test_azure_configuration_requires_explicit_identity_and_preserves_operator_s
 def test_inline_identifier_is_private_in_attachment_repr():
     attachment = Attachment("logo.png", "image/png", b"fixture", "synthetic-private-cid", True)
     assert "synthetic-private" not in repr(attachment)
+
+
+@pytest.mark.asyncio
+async def test_the_stand_in_sms_and_push_providers_do_not_log_what_they_were_given(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from pyfly.notifications import DummyPushProvider, DummySmsProvider, PushMessage, SmsMessage
+
+    with caplog.at_level(logging.DEBUG):
+        await DummySmsProvider().send(SmsMessage(to="+34600000000", body="your code is 4711"))
+        await DummyPushProvider().send(PushMessage(device_tokens=["t"], title="Your balance is low", body="b"))
+    assert "no delivery was attempted" in caplog.text
+    for private in ("+34600000000", "4711", "balance"):
+        assert private not in caplog.text

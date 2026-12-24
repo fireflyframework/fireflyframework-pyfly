@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import inspect
 import typing
+from collections.abc import Collection
 from typing import Any
 
 from starlette.requests import Request
@@ -25,8 +26,9 @@ from starlette.routing import Route
 
 from pyfly.web.adapters.starlette.resolver import ParameterResolver
 from pyfly.web.adapters.starlette.view_response import dispatch_response
+from pyfly.web.idempotency import copy_idempotency_markers
 from pyfly.web.openapi_metadata import RouteMetadata as RouteMetadata
-from pyfly.web.params import Body, Cookie, Header, PathVar, QueryParam, _Binding, inspect_binding
+from pyfly.web.params import Body, Cookie, Header, PathVar, QueryParam, declared_type, inspect_binding
 
 _MISSING = object()
 
@@ -50,14 +52,34 @@ def _static_handler(cls: type, name: str) -> Any:
     return value if inspect.isfunction(value) else None
 
 
-def _schema_type(hint: Any) -> Any:
-    """Remove binding sentinels while preserving Pydantic's Annotated constraints."""
-    metadata = getattr(hint, "__metadata__", ())
-    if not metadata:
-        return hint
-    inner = typing.get_args(hint)[0]
-    constraints = tuple(item for item in metadata if not isinstance(item, _Binding))
-    return typing.Annotated[(inner, *constraints)] if constraints else inner
+def controllers(ctx: Any, *, among: Collection[type] | None = None) -> list[type]:
+    """The controller classes the application serves (of *among*, when given). Before the context starts it still
+    holds the ones their profile or their conditions leave out, so it is asked about each."""
+    selects = getattr(ctx, "selects", None)
+    return [
+        cls
+        for cls in ctx.container._registrations
+        if getattr(cls, "__pyfly_stereotype__", "") in ("rest_controller", "controller")
+        and (selects is None or selects(cls))
+        and (among is None or cls in among)
+    ]
+
+
+def serves_controller(handler: Any, controller_cls: type) -> Any:
+    """Mark *handler* as an endpoint of *controller_cls* (:func:`drop_left_out_controllers` reads it)."""
+    handler.__pyfly_controller__ = controller_cls
+    return handler
+
+
+def drop_left_out_controllers(routes: list[Any], ctx: Any) -> None:
+    """Take out of *routes* those of the controllers the started context did not keep: a condition on other beans
+    is only decided by the start."""
+    kept = ctx.container._registrations
+    routes[:] = [
+        route
+        for route in routes
+        if (owner := getattr(getattr(route, "endpoint", None), "__pyfly_controller__", None)) is None or owner in kept
+    ]
 
 
 async def _maybe_await(result: Any) -> Any:
@@ -80,8 +102,6 @@ class ControllerRegistrar:
     Also collects ``@controller_advice`` beans for global exception handling.
     """
 
-    _CONTROLLER_STEREOTYPES = ("rest_controller", "controller")
-
     def __init__(self) -> None:
         self._global_exception_handlers: dict[type[Exception], Any] | None = None
 
@@ -94,10 +114,7 @@ class ControllerRegistrar:
         """
         routes: list[Route] = []
 
-        for cls, _reg in ctx.container._registrations.items():
-            if getattr(cls, "__pyfly_stereotype__", "") not in self._CONTROLLER_STEREOTYPES:
-                continue
-
+        for cls in controllers(ctx):
             base_path = getattr(cls, "__pyfly_request_mapping__", "")
 
             for attr_name in dir(cls):
@@ -113,7 +130,7 @@ class ControllerRegistrar:
                 http_method = mapping["method"]
                 status_code = mapping.get("status_code", 200)
 
-                handler = self._make_lazy_handler(ctx, cls, attr_name, status_code)
+                handler = serves_controller(self._make_lazy_handler(ctx, cls, attr_name, status_code), cls)
                 routes.append(
                     Route(
                         full_path,
@@ -125,7 +142,7 @@ class ControllerRegistrar:
 
         return routes
 
-    def collect_route_metadata(self, ctx: Any) -> list[RouteMetadata]:
+    def collect_route_metadata(self, ctx: Any, *, among: Collection[type] | None = None) -> list[RouteMetadata]:
         """Collect route metadata from ``@rest_controller`` and ``@controller`` classes.
 
         All OpenAPI metadata (type hints, mappings, docstrings) lives on the
@@ -133,10 +150,7 @@ class ControllerRegistrar:
         """
         metadata: list[RouteMetadata] = []
 
-        for cls, _reg in ctx.container._registrations.items():
-            if getattr(cls, "__pyfly_stereotype__", "") not in self._CONTROLLER_STEREOTYPES:
-                continue
-
+        for cls in controllers(ctx, among=among):
             base_path = getattr(cls, "__pyfly_request_mapping__", "")
             tag = self._derive_tag(cls)
 
@@ -178,7 +192,7 @@ class ControllerRegistrar:
                     location = {PathVar: "path", QueryParam: "query", Header: "header", Cookie: "cookie"}.get(binding)
                     if location is not None:
                         wire_name = name.replace("_", "-") if binding is Header else name
-                        parameter_types[location, wire_name] = _schema_type(hint)
+                        parameter_types[location, wire_name] = declared_type(hint)
 
                 # Extract return type
                 return_type = hints.get("return")
@@ -216,7 +230,7 @@ class ControllerRegistrar:
 
         return metadata
 
-    def collect_websocket_routes(self, ctx: Any) -> list[dict[str, str]]:
+    def collect_websocket_routes(self, ctx: Any, *, among: Collection[type] | None = None) -> list[dict[str, str]]:
         """The ``@websocket_mapping`` routes of every controller, in declaration order.
 
         WebSocket is not expressible in OpenAPI — that is what AsyncAPI is for — so these are
@@ -228,10 +242,7 @@ class ControllerRegistrar:
         """
         routes: list[dict[str, str]] = []
 
-        for cls, _reg in ctx.container._registrations.items():
-            if getattr(cls, "__pyfly_stereotype__", "") not in self._CONTROLLER_STEREOTYPES:
-                continue
-
+        for cls in controllers(ctx, among=among):
             base_path = getattr(cls, "__pyfly_request_mapping__", "")
 
             for attr_name in dir(cls):
@@ -291,7 +302,7 @@ class ControllerRegistrar:
                 continue
             binding, inner_type, _validate = inspect_binding(hint)
             if binding is Body:
-                body_model = _schema_type(hint)
+                body_model = declared_type(hint)
                 continue
             location = {PathVar: "path", QueryParam: "query", Header: "header", Cookie: "cookie"}.get(binding)
             if location is None:
@@ -407,4 +418,5 @@ class ControllerRegistrar:
         lazy_endpoint.__pyfly_rest_controller__ = (  # type: ignore[attr-defined]
             getattr(controller_cls, "__pyfly_stereotype__", "") == "rest_controller"
         )
+        copy_idempotency_markers(getattr(controller_cls, method_name, None), lazy_endpoint)
         return lazy_endpoint

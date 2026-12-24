@@ -52,7 +52,10 @@ class QueryHandlerNotFoundException(CqrsException):
 
 
 class CommandProcessingException(CqrsException):
-    """Error during command processing pipeline."""
+    """Error during command processing pipeline: what the command failed with is its ``cause``, and the web layer
+    answers with that error."""
+
+    stands_for_cause = True
 
     def __init__(
         self,
@@ -71,7 +74,10 @@ class CommandProcessingException(CqrsException):
 
 
 class QueryProcessingException(CqrsException):
-    """Error during query processing pipeline."""
+    """Error during query processing pipeline: what the query failed with is its ``cause``, and the web layer
+    answers with that error."""
+
+    stands_for_cause = True
 
     def __init__(
         self,

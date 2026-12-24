@@ -631,7 +631,7 @@ required.
 An illustrative payment provider POSTs a `payment_intent.succeeded` event to Lumen whenever a customer tops up their wallet by card. Lumen must:
 
 1. **verify the HMAC-SHA256 signature** to reject forged payloads;
-2. **deduplicate** replays using the idempotency key so a retry does not credit a wallet twice;
+2. **deduplicate** replays using the event's signed identifier so a retry does not credit a wallet twice;
 3. **dispatch** the verified event to a typed listener.
 
 PyFly's `pyfly.webhooks` module handles all three steps.
@@ -696,15 +696,9 @@ class PaymentWebhookListener(AbstractWebhookEventListener):
                         amount=amount_minor,
                     )
                 )
-
-    async def on_error(
-        self, event: WebhookEvent, error: BaseException,
-    ) -> None:
-        # Override to DLQ or page on-call.
-        pass
 :::
 
-`on_error` is called when `handle` raises; the default is a no-op. Override it to publish to a dead-letter queue or emit a metric.
+When `handle` raises, `process()` raises `WebhookListenerError` once the other listeners ran. The endpoint answers with a server error, and the provider sends the event again. To keep failed events yourself, override `on_error`, store the event, and return `True` to say that it is yours now.
 
 ### WebhookProcessor — verify, dedupe, dispatch
 
@@ -716,8 +710,10 @@ single shared bean:
 - `signature_validators` maps each `source` name to the validator that proves its
   requests are genuine — here an `HmacSignatureValidator` keyed by the webhook
   secret your provider gave you;
+- `event_ids` maps each `source` to a function that reads the event's identifier
+  from its signed body;
 - an `event_store` (omitted here, so the default in-memory one is used) remembers
-  idempotency keys.
+  the events that were handled.
 
 ::: listing lumen/webhooks/processor_config.py | Listing 17.9 — Assembling WebhookProcessor
 from pyfly.container import bean, configuration
@@ -741,6 +737,9 @@ class WebhookConfig:
                 "payment-provider": HmacSignatureValidator(
                     secret="whsec_REPLACE_ME",
                 ),
+            },
+            event_ids={
+                "payment-provider": lambda event: event.body.get("id"),
             },
         )
 :::
@@ -801,11 +800,11 @@ The `process()` signature accepts `signature_header` and `idempotency_header` ke
 
 **What happens inside `process()`:**
 
-1. The validator is looked up by `source`; if none is registered, a `NoOpSignatureValidator` is used — always passes, safe for development but not production.
+1. The validator is looked up by `source`; if none is registered, `ValueError` is raised.
 2. If signature validation fails, `ValueError` is raised immediately and no listeners are called.
 3. The raw body is decoded as JSON; on failure the raw bytes are stored under `body["_raw"]`.
-4. If `idempotency_key` is present and already seen, the event is returned but listeners are **not** called.
-5. Each listener for the source is called in registration order; if one raises, the error is logged and `on_error` is called before continuing to the next listener.
+4. The event is identified by the `id` that `event_ids` reads, or by its whole body when there is none. If it was handled before, it is returned but listeners are **not** called. The idempotency header does not decide: no signature covers it.
+5. Each listener for the source is called in registration order; if one raises, the error is logged, `on_error` is called and the next listener runs. Then `WebhookListenerError` is raised, and the next delivery runs only the listeners that failed.
 
 **Run it.** Test the endpoint the way a real provider would — by signing the exact
 body. Pick the same secret you put in `HmacSignatureValidator` (`whsec_REPLACE_ME`
@@ -813,7 +812,7 @@ in Listing 17.9), compute the HMAC with `openssl`, and POST it. Start the app
 (`uv run pyfly run --server uvicorn`), then in a second terminal:
 
 ::: listing terminal | Listing 17.10a — Sign and POST a webhook
-BODY='{"type":"payment_intent.succeeded","data":{"object":{"amount_received":25000,"currency":"eur","metadata":{"wallet_id":"<wallet-id>"}}}}'
+BODY='{"id":"evt-001","type":"payment_intent.succeeded","data":{"object":{"amount_received":25000,"currency":"eur","metadata":{"wallet_id":"<wallet-id>"}}}}'
 SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "whsec_REPLACE_ME" | sed 's/^.* //')
 
 curl -s -X POST localhost:8080/webhooks/payment \
@@ -830,7 +829,7 @@ A correctly signed request returns `ok` and credits the wallet (you will see the
 ok
 ```
 
-Now prove the two guarantees. POST the **same** command again with the same
+Now prove the two guarantees. POST the **same** command again, even with another
 `X-Idempotency-Key` — it still returns `ok`, but the wallet is *not* credited a
 second time (the duplicate is dropped before any listener runs). Then tamper with
 one byte of `$BODY` *without* recomputing `$SIG` and POST again — the signature

@@ -24,7 +24,7 @@ import logging
 from typing import Any
 
 from pyfly.cache.ports.outbound import CacheAdapter
-from pyfly.config.auto import AutoConfiguration
+from pyfly.config.auto import AutoConfiguration, unknown_provider
 from pyfly.container.bean import bean
 from pyfly.container.container import Container
 from pyfly.context.conditions import auto_configuration, conditional_on_missing_bean, conditional_on_property
@@ -149,6 +149,7 @@ class TransactionalEngineAutoConfiguration:
     # -- Core persistence + DLQ + recovery + scheduler + validator ----------
 
     @bean
+    @conditional_on_missing_bean(ExecutionPersistenceProvider)
     def orchestration_persistence(
         self,
         config: Config,
@@ -226,6 +227,9 @@ class TransactionalEngineAutoConfiguration:
 
             return CachePersistenceProvider(cache_adapter)
 
+        if provider not in ("memory", "in-memory"):
+            key = "pyfly.transactional.persistence.provider"
+            raise unknown_provider(key, provider, "memory", "redis", "sqlalchemy", "cache")
         # default: memory
         return InMemoryPersistenceProvider()
 

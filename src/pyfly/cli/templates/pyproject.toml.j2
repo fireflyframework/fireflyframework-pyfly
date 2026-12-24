@@ -18,16 +18,8 @@ description = "{{ name }} — built with PyFly"
 {% endif %}
 requires-python = ">=3.12"
 dependencies = [
-{% if has_web and has_fastapi %}
-    "pyfly[web-fastapi{% for f in features if f not in ('web', 'fastapi') %},{{ f }}{% endfor %}]{% if has_agentic %} @ {{ release_wheel_url }}{% endif %}",
-{% elif features %}
-    "pyfly[{{ features | join(',') }}]{% if has_agentic %} @ {{ release_wheel_url }}{% endif %}",
-{% else %}
-    "pyfly",
-{% endif %}
-{% if archetype == "web" %}
-    "pyfly[templates]",
-{% endif %}
+    # From its GitHub release: the package of this name on PyPI is another project.
+    "pyfly{% if extras %}[{{ extras | join(',') }}]{% endif %} @ {{ release_wheel_url }}",
 {% if has_fastapi %}
     "fastapi>=0.115",
 {% endif %}
@@ -48,11 +40,9 @@ dev = [
     "mypy>=1.8",
 ]
 
-{% if has_agentic %}
 [tool.hatch.metadata]
 allow-direct-references = true
 
-{% endif %}
 [tool.hatch.build.targets.wheel]
 packages = ["src/{{ package_name }}"]
 

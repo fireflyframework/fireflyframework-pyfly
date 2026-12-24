@@ -469,7 +469,7 @@ class OpaqueTokenIntrospector:
                     headers={"Accept": "application/json"},
                 )
         except httpx.HTTPError as exc:
-            raise SecurityException(f"Token introspection request failed: {exc}", code="INVALID_TOKEN") from exc
+            raise SecurityException("Token introspection request failed", code="INVALID_TOKEN") from exc
         if resp.status_code != 200:
             raise SecurityException(f"Token introspection failed (HTTP {resp.status_code})", code="INVALID_TOKEN")
         payload: dict[str, Any] = resp.json()

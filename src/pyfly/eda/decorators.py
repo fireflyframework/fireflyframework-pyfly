@@ -102,8 +102,8 @@ def publish_result(
 
 
 def event_listener(
-    bus: EventPublisher | list[str] | None = None,
-    event_types: list[str] | None = None,
+    bus: EventPublisher | list[str] | str | None = None,
+    event_types: list[str] | str | None = None,
 ) -> Callable[[F], F]:
     """Register a method as an EDA event listener.
 
@@ -116,14 +116,13 @@ def event_listener(
       subscribes immediately to the supplied bus (back-compat).
 
     Args:
-        bus: Event bus instance, or the list of patterns when used positionally.
-        event_types: List of event type patterns to subscribe to.
+        bus: Event bus instance, or the pattern or list of patterns when used positionally.
+        event_types: The event type pattern, or a list of them, to subscribe to.
     """
-    # ``@event_listener(["pattern"])`` — first positional is the pattern list.
-    if event_types is None and isinstance(bus, (list, tuple)):
-        event_types = list(bus)
-        bus = None
-    patterns = tuple(event_types or ())
+    # ``@event_listener("pattern")`` or ``@event_listener(["pattern"])`` — the first positional is what to listen to.
+    if event_types is None and isinstance(bus, (str, list, tuple)):
+        event_types, bus = list(bus) if not isinstance(bus, str) else bus, None
+    patterns = (event_types,) if isinstance(event_types, str) else tuple(event_types or ())
 
     def decorator(func: F) -> F:
         if not asyncio.iscoroutinefunction(func):

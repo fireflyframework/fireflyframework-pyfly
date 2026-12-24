@@ -726,6 +726,20 @@ exceptions into PyFly exceptions before deciding the status:
 | `HttpxExceptionConverter` | other `httpx.HTTPError` subclasses | `BadGatewayException` | 502 |
 | `CircuitBreakerExceptionConverter` | `CircuitBreakerException` (open circuit) | `ServiceUnavailableException` | 503 |
 
+**A failed call to another service** is answered with a fixed text, whichever client made it: `httpx` itself, a
+declarative client, the GraphQL and SOAP clients, or the token introspection. The error's own text holds the address
+of the call, its path with the values in it, and sometimes its query, so the caller must not see it. The application
+does: a `ServiceClientException` has `status_code`, `method`, `url` and `body`. The request log has the text too, so an
+identifier in the path of an internal call reaches your logs; send it in the body if it must not. (Before 26.12.01 the
+response showed the text.)
+
+An exception of your own does the same with `public_message`:
+
+```python
+class LedgerUnavailable(InfrastructureException):
+    public_message = "The ledger is not available"   # the caller reads this, and no context; the log has the message
+```
+
 The SQLAlchemy, persistence, httpx and circuit-breaker converters are **lazy-loaded**:
 each converter's `can_handle()` method performs its own `import` at check time, so the
 converter silently returns `False` (and is a no-op) when the corresponding library
@@ -733,8 +747,27 @@ is not installed. No optional dependency is required for the other three convert
 (`pydantic`, `json`, and stdlib `TimeoutError`).
 
 All seven built-in converters are auto-discovered and registered via
-`default_exception_converters()`. User-registered `ExceptionConverter` beans are
-appended to the chain after the built-ins. If no converter matches, the handler
+`default_exception_converters()`. The first converter that can handle an exception answers it. Your own
+`ExceptionConverter` beans come after the built-ins, unless they have a negative `@order`: then they come first, and
+replace the built-in answer to an exception both can handle. That includes the answer to a `Valid[Body[T]]` that is
+not valid:
+
+```python
+from pydantic import ValidationError
+from pyfly.container import component
+from pyfly.container.ordering import HIGHEST_PRECEDENCE, order
+
+@component
+@order(HIGHEST_PRECEDENCE)
+class TranslatedValidation:
+    def can_handle(self, exc: Exception) -> bool:
+        return isinstance(exc, ValidationError)
+
+    def convert(self, exc: Exception) -> PyFlyException:
+        return ValidationException(self.messages.for_errors(exc), code="VALIDATION_ERROR")
+```
+
+If no converter matches, the handler
 returns a generic `500` response without leaking internal details.
 
 ---

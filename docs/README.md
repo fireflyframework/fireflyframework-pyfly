@@ -18,6 +18,7 @@
 |-------|-------------|
 | [Introduction](index.md) | What is PyFly, philosophy, and why use it |
 | [Installation](installation.md) | Install PyFly with the interactive installer or pip |
+| [Upgrading](upgrading.md) | What an existing application notices with a new release, and what to do |
 | [Getting Started Tutorial](getting-started.md) | Build your first PyFly application step by step |
 | [Architecture Overview](architecture.md) | Understand the framework's hexagonal design and module layers |
 

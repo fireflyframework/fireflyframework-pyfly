@@ -46,4 +46,7 @@ class I18nAutoConfiguration:
     @conditional_on_missing_bean(LocaleResolver)
     def locale_resolver(self, config: Config) -> AcceptHeaderLocaleResolver:
         default_locale = str(config.get("pyfly.i18n.default-locale", "en"))
-        return AcceptHeaderLocaleResolver(default_locale=default_locale)
+        supported = config.get("pyfly.i18n.supported-locales") or ()
+        if isinstance(supported, str):
+            supported = [locale.strip() for locale in supported.split(",") if locale.strip()]
+        return AcceptHeaderLocaleResolver(default_locale, supported=[str(locale) for locale in supported])

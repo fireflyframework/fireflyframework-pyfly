@@ -45,6 +45,10 @@ class PyFlyException(Exception):
         context: Arbitrary key-value pairs for error context and debugging.
     """
 
+    #: What the application's own caller is told instead of the message and the context, for an error whose message
+    #: names something that caller must not learn, such as the address of an internal call. ``None``: the message.
+    public_message: str | None = None
+
     def __init__(
         self,
         message: str,
@@ -246,6 +250,17 @@ class PluginStateError(PluginException):
 # =============================================================================
 
 
+def underlying_error(exc: BaseException) -> BaseException:
+    """The error *exc* stands for.
+
+    An exception that only says where another one was raised declares ``stands_for_cause = True`` and carries it as
+    ``cause`` (the command and query buses' wrappers do). It is answered, and judged, as that one; any other
+    exception stands for itself."""
+    while getattr(exc, "stands_for_cause", False) and isinstance(cause := getattr(exc, "cause", None), BaseException):
+        exc = cause
+    return exc
+
+
 def is_expected_error(exc: BaseException) -> bool:
     """Whether *exc* is an *expected* error that should be logged cleanly.
 
@@ -258,4 +273,4 @@ def is_expected_error(exc: BaseException) -> bool:
     Everything else (``InfrastructureException`` and unexpected exceptions —
     the 5xx family) returns ``False`` and warrants a full traceback.
     """
-    return isinstance(exc, BusinessException | SecurityException)
+    return isinstance(underlying_error(exc), BusinessException | SecurityException)

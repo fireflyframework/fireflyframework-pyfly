@@ -32,6 +32,7 @@ from pyfly.web.openapi_metadata import (
     _validate_security,
 )
 from pyfly.web.openapi_schema import SchemaRegistry
+from pyfly.web.text_values import text_type
 
 if TYPE_CHECKING:
     from pyfly.web.adapters.starlette.mounted_routes import MountedRoute
@@ -256,7 +257,7 @@ class OpenAPIGenerator:
                 identity = (item["in"], item["name"])
                 if identity in meta.parameter_types:
                     item["schema"] = registry.schema(
-                        meta.parameter_types[identity],
+                        text_type(meta.parameter_types[identity]),
                         "validation",
                         context=context,
                         default=item.get("schema", {}).get("default", UNSET),

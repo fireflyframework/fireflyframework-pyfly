@@ -280,6 +280,7 @@ property. All keys are optional; the defaults work for local development.
 | `pyfly.eda.outbox.handler-timeout` | duration | `60s` | How long one handler may run before it is cancelled and the attempt counts as failed (`none`: no limit, and a handler that outlasts the lease may run twice at once). Must be shorter than `claim-timeout`. A delivery runs every matching handler of the group in turn, so its worst case is `handler-timeout` times their number; when that is longer than what is left of the lease, the relay extends the lease first, and the delivery runs. |
 | `pyfly.eda.outbox.start` | `str` | `latest` | Where a consumer group that registers for the first time starts: `latest` (the events published from then on) or `earliest` (every event the outbox still holds for its destinations, then the ones published after; an event still in flight while the group registers can be missed: see *The `latest` boundary* under [The transactional outbox](#the-transactional-outbox-postgres-and-database)). |
 | `pyfly.eda.outbox.error-strategy` | `str` | `DEAD_LETTER` | See [ErrorStrategy](#errorstrategy-enum). |
+| `pyfly.eda.outbox.unmatched-events` | `str` | `settle` | What becomes of an event no handler of the group subscribes to: `settle` (it counts as handled, with a WARNING) or `dead-letter` (it goes to the dead letters at once). See [below](#an-event-no-handler-subscribes-to). |
 | `pyfly.eda.outbox.retention.delivered` | duration | `1h` | An event every group handled is deleted once older than this (`none`: kept). |
 | `pyfly.eda.outbox.retention.max-age` | duration | | An event older than this is deleted with the deliveries still owed for it (a group that stopped consuming loses them; a WARNING says how many). Unset: never. |
 | `pyfly.eda.outbox.retention.interval` / `retention.batch-size` | duration / `int` | `1m` / `1000` | How often a relay prunes, and how many events one statement deletes. |
@@ -427,6 +428,14 @@ the tables and statements below are the SQL store's, the guarantees are both sto
   setting) can leave all of them registered. An event is owed to a group once, whichever of its destinations
   match. A group registered for every destination is never given the events of the event sourcing
   `TransactionalOutbox` (destinations `eventsourcing.outbox:<name>`), which share the tables.
+- <a id="an-event-no-handler-subscribes-to"></a>**An event no handler subscribes to is settled.** A group is owed
+  every event of its destinations, whatever its type, so an event that no handler of the group matches counts as
+  handled. It can also be a mistake: a mistyped type or pattern, a listener nobody registered, or, during a rolling
+  deploy, an event of the new version that a process of the old one took. The relay logs the WARNING
+  `outbox_event_without_handler` the first time it meets each type, and counts them in
+  `bus.relay.counters.unmatched` and in the `unmatched` detail of the health indicator. With
+  `pyfly.eda.outbox.unmatched-events: dead-letter` it keeps them in the [dead letters](#dead-letters), with the
+  subscription `(no handler)`. Give the group only its own `pyfly.eda.destinations` before you turn that on.
 - **The `latest` boundary.** A publish owes its event to the groups its unit sees registered. On MySQL and
   MariaDB a unit reads them in the snapshot of its first read (`REPEATABLE READ`): a group another process
   registers for the first time while the unit runs is owed the events published after it, not that one. On
@@ -448,10 +457,12 @@ the tables and statements below are the SQL store's, the guarantees are both sto
   `@pre_destroy`, after the delivery in flight (`pyfly.eda.listener.shutdown-timeout`). The LISTEN connection
   is kept alive by the relay's polls and reopened when it is lost; meanwhile the relay polls every
   `poll-interval`, and the EDA health indicator stays `UP` (the events are still delivered, and a `DOWN` would
-  pull a serving process out of its readiness and liveness probes) with `"listener": "reconnecting"` and a
+  pull a serving process out of its readiness probe) with `"listener": "reconnecting"` and a
   `degraded` detail saying since when. It is `DOWN` when the bus is not running, its database does not
   answer, or its relay's task ended while the bus runs (cancelled by something other than a stop: nothing more
-  is delivered in the process; the reason and the relay's last error are in the details). `stop()` never
+  is delivered in the process; the reason and the relay's last error are in the details). It takes part in the
+  readiness probe only. The indicator `eda_delivery` takes part in the liveness probe only, and is `DOWN` when the
+  relay's task ended while the bus runs: a restart repairs that, and does not repair a database that is away. `stop()` never
   raises what ended the relay's task: it logs it. The LISTEN connection uses asyncpg's listener API: on a
   datasource with another driver (psycopg) the bus polls, with a warning, unless
   `pyfly.eda.postgres.listen-dsn` gives it a connection of its own (`pyfly.eda.outbox.notify: true` then

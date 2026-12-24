@@ -87,10 +87,15 @@ def install_health_indicators(
 
 def _health_show(config: Any, key: str) -> bool:
     """Map ``pyfly.management.endpoint.health.{key}`` (never|when-authorized|always)
-    to a boolean. Defaults to ``when-authorized`` (shown)."""
+    to a boolean. Defaults to ``when-authorized`` (shown). YAML turns ``off`` and ``no`` into ``false``, which hides
+    them; any other name is refused, because a mistyped ``never`` showed them."""
     if config is None:
         return True
-    return str(config.get(f"pyfly.management.endpoint.health.{key}", "when-authorized")).lower() != "never"
+    from pyfly.config.auto import chosen_name
+
+    names = ("when-authorized", "always", "never")
+    aliases = {"false": "never", "true": "always", "when_authorized": "when-authorized"}
+    return chosen_name(config, f"pyfly.management.endpoint.health.{key}", *names, aliases=aliases) != "never"
 
 
 def _feature_flags_endpoint(context: ApplicationContext) -> Any | None:

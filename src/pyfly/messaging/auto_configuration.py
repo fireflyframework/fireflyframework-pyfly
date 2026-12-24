@@ -27,7 +27,7 @@ settings from ``pyfly.messaging.listener.*`` (see
 
 from __future__ import annotations
 
-from pyfly.config.auto import AutoConfiguration
+from pyfly.config.auto import AutoConfiguration, unknown_provider
 from pyfly.container.bean import bean
 from pyfly.context.conditions import (
     auto_configuration,
@@ -84,6 +84,8 @@ class MessagingAutoConfiguration:
                 dead_letter_exchange=str(dead_letter_exchange) if dead_letter_exchange else None,
             )
 
+        if provider not in ("memory", "in-memory"):
+            raise unknown_provider("pyfly.messaging.provider", provider, "auto", "memory", "kafka", "rabbitmq")
         from pyfly.messaging.adapters.memory import InMemoryMessageBroker
 
         return InMemoryMessageBroker()

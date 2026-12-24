@@ -15,11 +15,15 @@
 
 from __future__ import annotations
 
+import os
 from importlib.util import find_spec
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from pyfly.config.properties.server import ServerProperties
+from pyfly.core.config import Config
 from pyfly.server.ports.outbound import ApplicationServerPort
 from pyfly.server.types import ServerInfo
 
@@ -65,3 +69,21 @@ class TestGranianServerAdapter:
 
         adapter = GranianServerAdapter()
         adapter.shutdown()
+
+
+@pytest.mark.parametrize(("written", "mode"), [("2", "2"), ("1", "1"), ("'2'", "2"), ("auto", "auto")])
+def test_the_http_version_may_be_written_as_yaml_reads_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: str, mode: str
+) -> None:
+    """YAML makes a number of a bare 2; the server started with it before unknown versions were refused."""
+    from pyfly.server.adapters.granian.adapter import GranianServerAdapter
+    from pyfly.server.launcher import launch
+
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    settings = tmp_path / "pyfly.yaml"
+    settings.write_text(f"pyfly:\n  server:\n    http: {written}\n    event-loop: asyncio\n")
+    properties = Config.from_file(settings).bind(ServerProperties)
+    with patch("granian.Granian") as started:
+        GranianServerAdapter().serve("app:app", properties)
+        launch("app:app", properties, server=GranianServerAdapter())
+    assert [call.kwargs["http"].value for call in started.call_args_list] == [mode, mode]

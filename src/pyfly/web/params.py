@@ -130,6 +130,17 @@ def inspect_binding(hint: Any) -> tuple[Any, Any, bool]:
     return binding, inner_type, validate
 
 
+def declared_type(hint: Any) -> Any:
+    """The type a binding hint declares, with its constraints: ``QueryParam[Annotated[int, Field(ge=1)]]`` declares
+    ``Annotated[int, Field(ge=1)]``. The OpenAPI document and the conversion of request values both read it."""
+    metadata = getattr(hint, "__metadata__", ())
+    if not metadata:
+        return hint
+    inner = get_args(hint)[0]
+    constraints = tuple(item for item in metadata if not isinstance(item, _Binding))
+    return Annotated[(inner, *constraints)] if constraints else inner
+
+
 class UploadedFile:
     """Represents an uploaded file from a multipart request.
 

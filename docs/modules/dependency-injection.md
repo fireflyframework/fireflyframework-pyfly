@@ -1432,7 +1432,9 @@ When `ApplicationContext.start()` is called, it executes these steps in order:
 3. **Auto-discover `BeanPostProcessor` implementations** from registered beans.
 3b. **Bind `@config_properties` beans** -- sets a factory on each `@config_properties`
     registration so instances are produced by `Config.bind()` and injectable by type.
-4. **Eagerly resolve all singletons** -- sorted by `@order` value.
+4. **Eagerly resolve all singletons** -- sorted by `@order` value. One that cannot be built
+   (a dependency nobody registers, several candidates and no `@primary`) stops the start
+   ([Beans that cannot be built](#beans-that-cannot-be-built)).
 5. **Run post-processors and lifecycle hooks** -- for each resolved bean, and for each
    non-singleton bean created so far (a transient repository injected into a singleton):
    - `BeanPostProcessor.before_init()`
@@ -2138,6 +2140,19 @@ The map keys are the registered bean **names**, so only beans that were register
 name (e.g. via a stereotype `name=`, `@bean(name=...)`, or `container.register(..., name=...)`)
 participate. Assignability is checked with a tolerant `isinstance` that accepts
 non-runtime-checkable protocols and subscripted generics.
+
+### Beans that cannot be built
+
+A singleton that cannot be built stops the start with the error that says what is missing. Without it the
+application would run with some of its listeners, scheduled jobs and endpoints gone. For a bean that is only needed
+sometimes, say so: mark it `@lazy`, put it behind a condition or a profile, or take the dependency as optional
+(`Gateway | None = None`).
+
+`pyfly.context.allow-unresolvable-beans: true` starts without such beans, with the warning `bean_not_created` for
+each one. Use it to move an application step by step, and not to run it.
+
+**Upgrading to 26.12.01.** Such a bean used to be skipped with a DEBUG line. An application that has one no longer
+starts: fix the bean, or set the key above meanwhile.
 
 ### @lazy beans
 

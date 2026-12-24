@@ -31,12 +31,14 @@ from pyfly.cache.adapters.memory import InMemoryCache
 from pyfly.core.config import Config
 from pyfly.web.adapters.starlette.filter_chain import WebFilterChainMiddleware
 from pyfly.web.adapters.starlette.filters.idempotency_filter import IDEMPOTENCY_KEY_HEADER
+from pyfly.web.idempotency import allow_anonymous_idempotency
 from pyfly.web.idempotency_auto_configuration import IdempotencyFilterAutoConfiguration
 
 
 def test_clearing_the_cache_keeps_idempotency_records() -> None:
     payments: list[int] = []
 
+    @allow_anonymous_idempotency
     async def pay(request: Request) -> JSONResponse:
         payments.append(len(payments) + 1)
         return JSONResponse({"payment": len(payments)}, status_code=201)

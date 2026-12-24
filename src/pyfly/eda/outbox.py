@@ -149,6 +149,8 @@ __all__ = [
     "SqlOutboxStore",
     "StartPosition",
     "Subscription",
+    "UnhandledEventError",
+    "UnmatchedEvents",
     "describe_error",
     "encode_json",
     "subscription_key",
@@ -172,6 +174,25 @@ _CASE_CHUNK = 250
 # ---------------------------------------------------------------------------------------------------------
 
 
+class UnmatchedEvents(enum.Enum):
+    """What a relay does with an event that no handler of its group subscribes to."""
+
+    SETTLE = "settle"
+    """It is settled as handled, with a warning the first time an event type has no handler."""
+    DEAD_LETTER = "dead-letter"
+    """It fails at once, so it is kept in the dead letters (unless the error strategy lets failures go)."""
+
+    @classmethod
+    def of(cls, value: UnmatchedEvents | str) -> UnmatchedEvents:
+        """*value* as a member (``settle`` or ``dead-letter``, any case)."""
+        if isinstance(value, UnmatchedEvents):
+            return value
+        try:
+            return cls(str(value).strip().lower())
+        except ValueError:
+            raise ValueError(f"Unmatched events are 'settle' or 'dead-letter', got {value!r}") from None
+
+
 @dataclass(frozen=True)
 class OutboxSettings:
     """The settings of an outbox bus, from ``pyfly.eda.outbox.*`` (see :meth:`from_config`)."""
@@ -185,6 +206,7 @@ class OutboxSettings:
     retention: Retention = Retention()
     create_tables: bool | None = None
     notify: bool | None = None
+    unmatched_events: UnmatchedEvents = UnmatchedEvents.SETTLE
 
     @classmethod
     def from_config(
@@ -192,7 +214,8 @@ class OutboxSettings:
     ) -> OutboxSettings:
         """The settings under *prefix*: ``poll-interval`` (``5s``), ``batch-size`` (``100``), ``claim-timeout``
         (``300s``), ``handler-timeout`` (``60s``; ``0`` or ``none``: unbounded), ``start`` (``latest`` or
-        ``earliest``), ``error-strategy`` (``DEAD_LETTER``), ``retention.delivered`` (``1h``; ``none``: keep),
+        ``earliest``), ``error-strategy`` (``DEAD_LETTER``), ``unmatched-events`` (``settle`` or
+        ``dead-letter``), ``retention.delivered`` (``1h``; ``none``: keep),
         ``retention.max-age`` (unset: never), ``retention.interval`` (``1m``), ``retention.batch-size``
         (``1000``), ``auto-create-tables`` and ``notify`` (unset: the provider decides). Durations are seconds
         or ``500ms``, ``90s``, ``5m``, ``2h``. A value that does not parse raises ``ValueError`` naming the key.
@@ -263,6 +286,7 @@ class OutboxSettings:
             ),
             create_tables=flag("auto-create-tables", defaults.create_tables),
             notify=flag("notify", defaults.notify),
+            unmatched_events=UnmatchedEvents.of(raw("unmatched-events") or defaults.unmatched_events),
         )
 
 
@@ -1200,6 +1224,18 @@ class Subscription:
     handler: EventHandler
 
 
+class UnhandledEventError(LookupError):
+    """No handler of the group subscribes to the event; attempting it again cannot help."""
+
+
+#: The subscription a dead letter names when no handler of the group subscribes to its event.
+NO_SUBSCRIPTION = "(no handler)"
+
+
+async def _handle_nothing(envelope: EventEnvelope) -> None:
+    del envelope
+
+
 def subscription_key(pattern: str, handler: object) -> str:
     """``<pattern> <module>.<qualified name>`` of *handler* (a bound method is named after its class), so the
     key is the same in every process of a consumer group and across restarts."""
@@ -1235,7 +1271,7 @@ class RelayState(enum.Enum):
 @dataclass
 class RelayCounters:
     """What a relay did since it was built: deliveries completed, failed attempts, dead letters written, dead
-    letters an external store refused, and rounds that failed."""
+    letters an external store refused, rounds that failed, and events no handler of the group subscribes to."""
 
     delivered: int = 0
     failures: int = 0
@@ -1243,6 +1279,7 @@ class RelayCounters:
     dead_letter_store_failures: int = 0
     failed_rounds: int = 0
     pruned: int = 0
+    unmatched: int = 0
 
 
 RoundHook = Callable[[], Awaitable[None]]
@@ -1271,7 +1308,9 @@ class OutboxRelay(AuditRecordingSupport):
     - *settings*: the listener container settings (``pyfly.eda.listener.*``): a handler runs in the unit of
       work they and its ``@transactional`` give it, unless *transactional* is false;
     - *poll_interval*, *batch_size*, *claim_timeout* (the lease) and *handler_timeout* (``None``: none), in
-      seconds; *retention* (``None``: the relay prunes nothing); *owner* identifies this relay in the claims.
+      seconds; *retention* (``None``: the relay prunes nothing); *owner* identifies this relay in the claims;
+    - *unmatched_events*: what becomes of an event no subscription of the relay matches
+      (:class:`UnmatchedEvents`).
     """
 
     __pyfly_audit_module__ = "eda"
@@ -1299,6 +1338,7 @@ class OutboxRelay(AuditRecordingSupport):
         dead_letter_store: EdaDeadLetterStore | None = None,
         owner: str | None = None,
         name: str | None = None,
+        unmatched_events: UnmatchedEvents | str = UnmatchedEvents.SETTLE,
     ) -> None:
         from pyfly.messaging.listener_container import ListenerContainerSettings, ListenerInvoker
 
@@ -1337,6 +1377,8 @@ class OutboxRelay(AuditRecordingSupport):
         self._owner = owner[:200]
         self._name = name or f"outbox-relay {group}"
         self._subscriptions: list[Subscription] = []
+        self._unmatched_events = UnmatchedEvents.of(unmatched_events)
+        self._unmatched_types: set[str] = set()
         self._hooks: list[RoundHook] = []
         self._state = RelayState.NEW
         self._lock = asyncio.Lock()
@@ -1733,6 +1775,9 @@ class OutboxRelay(AuditRecordingSupport):
     async def _deliver(self, delivery: Delivery) -> bool:
         """Run the subscriptions *delivery* still owes; returns whether it is complete (to be settled with the
         round's others), after settling a failed one on its own."""
+        event_type = delivery.envelope.event_type
+        if not any(fnmatch.fnmatch(event_type, subscription.pattern) for subscription in self._subscriptions):
+            return await self._handle_unmatched(delivery)
         done = set(delivery.done)
         failures: list[tuple[Subscription, BaseException]] = []
         recorder = self._strict_recorder()
@@ -1754,6 +1799,29 @@ class OutboxRelay(AuditRecordingSupport):
             return True
         self.counters.failures += len(failures)
         return await self._handle_failures(delivery, done, failures)
+
+    async def _handle_unmatched(self, delivery: Delivery) -> bool:
+        """Count and tell an event no subscription matches: a mistyped event type or pattern, a listener that was
+        not registered, or an event of a newer version of the application that an older process of the group
+        claimed. Returns whether the delivery is complete."""
+        event_type = delivery.envelope.event_type
+        self.counters.unmatched += 1
+        if event_type not in self._unmatched_types:
+            self._unmatched_types.add(event_type)
+            _logger.warning(
+                "outbox_event_without_handler: no handler of group %s subscribes to %s (destination %s, event %s); "
+                "events of this type are %s",
+                self._group,
+                event_type,
+                delivery.envelope.destination,
+                delivery.envelope.event_id,
+                "settled" if self._unmatched_events is UnmatchedEvents.SETTLE else "sent to the dead letters",
+            )
+        if self._unmatched_events is UnmatchedEvents.SETTLE:
+            return True
+        nobody = Subscription(NO_SUBSCRIPTION, event_type, _handle_nothing)
+        error = UnhandledEventError(f"no handler of group {self._group!r} subscribes to {event_type!r}")
+        return await self._handle_failures(delivery, set(delivery.done), [(nobody, error)])
 
     async def _audited_invoke(self, recorder: AuditRecorder, subscription: Subscription, delivery: Delivery) -> None:
         from pyfly.audit.ports import AuditError
@@ -1882,7 +1950,7 @@ class OutboxRelay(AuditRecordingSupport):
         if (
             _terminal_audit_error(error)
             or self._error_strategy is ErrorStrategy.FAIL_FAST
-            or isinstance(error, PoisonMessageError)
+            or isinstance(error, (PoisonMessageError, UnhandledEventError))
         ):
             return None
         policy = self._retry.with_options(listener_options(subscription.handler))

@@ -6,8 +6,9 @@ The `pyfly` CLI provides project scaffolding, application startup, database
 migrations, and environment diagnostics. It is built with **Click** for command
 parsing and **Rich** for coloured terminal output.
 
-**Install:** `uv add "pyfly[cli]"` (or `uv sync --extra cli`). Requires Click,
-Rich, Jinja2, and questionary.
+**Install:** `uv add "pyfly[cli]"` in a project that already takes PyFly from its
+GitHub release, as in the quickstart (or `uv sync --extra cli` in a clone). Requires
+Click, Rich, Jinja2, and questionary.
 
 **Entry point:** `pyfly` — registered as a console script in `pyproject.toml`.
 

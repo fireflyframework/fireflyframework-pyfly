@@ -34,6 +34,10 @@ class BeanCreationException(InfrastructureException):
         super().__init__(message=message, code=f"BEAN_CREATION_{subsystem.upper()}")
 
 
+#: A type may carry here what an application does to have a bean of it; the error of a missing one then says so.
+MISSING_BEAN_HINT = "__pyfly_missing_bean_hint__"
+
+
 class NoSuchBeanError(BeanCreationException):
     """No bean found for the requested type or name."""
 
@@ -71,6 +75,9 @@ class NoSuchBeanError(BeanCreationException):
 
         lines.append("")
         lines.append("  Suggestions:")
+        hint = getattr(bean_type, MISSING_BEAN_HINT, None)
+        if hint:
+            lines.append(f"    - {hint}")
         lines.append("    - Add @component, @service, or @bean to a class that produces this type")
         lines.append("    - Check that the module is listed in scan_packages")
         lines.append("    - Check @conditional_on_* conditions and pyfly.yaml")

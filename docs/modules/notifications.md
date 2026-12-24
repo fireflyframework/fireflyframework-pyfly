@@ -62,7 +62,7 @@ system, not both.
 
 **Precedence**
 
-1. **Engine injected + `message.template_id` set** — `engine.render(template_id, data)` is called and the result is written to `message.body_html`.  `template_id` and `template_data` are then cleared so provider-native template routing is **not** triggered.
+1. **Engine injected + `message.template_id` set** — `engine.render(template_id, data)` is called and the result is written to `message.body_html`.  `template_id` and `template_data` are then cleared so provider-native template routing is **not** triggered.  An id the engine does not know is taken for one of the provider's own templates: it is forwarded unchanged, and the warning `email_template_unknown` names it once.
 2. **No engine** (default) — `message.template_id` / `message.template_data` are forwarded to the provider unchanged, enabling provider-native template routing (e.g. SendGrid Dynamic Templates).
 
 ### Classes
@@ -73,8 +73,9 @@ system, not both.
 async def render(self, template_id: str, data: dict[str, object]) -> str: ...
 ```
 
-Raises `KeyError` for an unknown `template_id`.  Implementations must be
-thread-safe when used from an async context.
+Raises `KeyError` for an unknown `template_id`, and for nothing else: the service then asks the provider for that
+template.  A template that is known and cannot be rendered raises another error, and the message is `FAILED`.
+Implementations must be thread-safe when used from an async context.
 
 **`Jinja2TemplateEngine(templates: dict[str, str])`**
 
@@ -83,12 +84,21 @@ In-memory Jinja2 engine.  Templates are raw Jinja2 source strings keyed by
 Raises `ImportError` if `jinja2` is not installed — install
 `pyfly[notifications]` to include it.
 
+Templates render in Jinja2's sandbox. Variables, attributes, methods, filters, loops and macros work as usual. Names
+that start with an underscore and other interpreter internals do not: reaching through one raises `ValueError`. The
+sandbox limits what a template can touch, not how long it runs or how much text it produces, so review a template
+before you publish it, and pass text from users as a **variable**, never as part of the template.
+
+> **Upgrading to 26.12.01.** Earlier releases rendered without the sandbox. A template that read an internal
+> attribute, such as `{{ value.__class__.__name__ }}`, now fails: compute that value in Python and pass it in.
+
 ```python
 from pyfly.notifications.template import Jinja2TemplateEngine
 
 engine = Jinja2TemplateEngine({
     "welcome": "<h1>Hello, {{ name }}!</h1>",
 })
+engine.register("goodbye", "<p>Goodbye, {{ name }}.</p>")   # or later, on the auto-configured bean
 service = DefaultEmailService(provider=provider, template_engine=engine)
 
 await service.send(EmailMessage(
@@ -104,7 +114,7 @@ await service.send(EmailMessage(
 
 | Key | Values | Default | Effect |
 |-----|--------|---------|--------|
-| `pyfly.notifications.template.engine` | `jinja2` \| `none` | `none` | `jinja2` registers a `Jinja2TemplateEngine` bean; `none` disables local rendering and provider-native `template_id` routing is used instead |
+| `pyfly.notifications.template.engine` | `jinja2` \| `none` | `none` | `jinja2` registers a `Jinja2TemplateEngine` bean, empty until you `register()` templates; `none` disables local rendering and provider-native `template_id` routing is used instead |
 
 ## Preferences / opt-out
 
@@ -169,6 +179,15 @@ made in this case.
 |-----|--------|---------|--------|
 | `pyfly.notifications.preference.store` | `memory` \| `none` | `none` | `memory` registers an `InMemoryPreferenceService` bean; `none` disables opt-out suppression entirely |
 
+The in-memory service forgets the choices when the process ends, so keep them in a store of your own in production:
+a bean that implements `NotificationPreferenceService` is used whatever the key says. A `NotificationTemplateEngine`
+bean of your own replaces the template engine in the same way. Any other name in these two keys stops the start.
+
+**Upgrading to 26.12.01.** The auto-configured services never received the preference service, the template engine or
+the metrics: messages went to people who had opted out, a `template_id` went to the provider, and nothing was counted.
+They receive them now. With `template.engine: jinja2`, the templates you `register()` are rendered here. The ids of the
+provider's own templates still reach it, with a warning for each: remove the key if you have no others.
+
 ## Metrics
 
 When a `MetricsRecorder` bean is present in the container it is automatically
@@ -178,6 +197,7 @@ injected into each service.  The following counters are emitted:
 |---------|--------|----------------|
 | `pyfly_notifications_sent_total` | `channel`, `provider` | `SENT` result |
 | `pyfly_notifications_failed_total` | `channel`, `provider` | `FAILED` result |
+| `pyfly_notifications_unknown_total` | `channel`, `provider` | `UNKNOWN` result |
 | `pyfly_notifications_suppressed_total` | `channel` | `SUPPRESSED` result (once per pruned recipient) |
 
 `channel` is `"email"`, `"sms"`, or `"push"`.  `provider` is the value
@@ -219,6 +239,21 @@ A custom `EmailProvider` bean overrides native provider selection. Absent select
 `SENT` means the provider accepted the send operation. SMTP/API acceptance does not prove mailbox delivery. A possible DATA write, lost response, partial recipient acceptance, unclassified provider exception or Azure polling timeout yields `UNKNOWN`. Do not automatically replay such a message. Native `error` values are bounded safe codes such as `SMTP_TLS_FAILED`, `EMAIL_HTTP_429` and `EMAIL_SEND_OUTCOME_UNKNOWN`; private response bodies and exception messages are not returned. Message payloads, headers and attachment contents are excluded from default representations. Diagnostic counter failures cannot turn known acceptance into a retryable failure.
 
 Keep one immutable message ID and payload for an operation. Native transports add a stable RFC Message-ID when no explicit valid one was supplied. Its presence is correlation, not deduplication or an exactly-once guarantee. Persist application outbox admission with the business mutation, dispatch outside its transaction, and reconcile uncertain attempts rather than silently replacing their IDs.
+
+## SMS and push outcomes
+
+SMS and push results follow the same rule as email. `FAILED` means that nothing was sent, so the message may be sent
+again. `UNKNOWN` means that it may have gone out: the connection was cut or timed out after the request, the provider
+answered with a 5xx, or its answer could not be read. Do not send an `UNKNOWN` message again without checking with the
+provider. A push to several devices is `SENT` when one device got it and the provider answered for the rest, with the
+devices that failed in `error`, and `UNKNOWN` when a request had no answer.
+
+A provider of your own raises `pyfly.notifications.NotSentError` when it knows that nothing was sent. Any other
+exception gives `UNKNOWN`, with the error code `SMS_SEND_OUTCOME_UNKNOWN` or `PUSH_SEND_OUTCOME_UNKNOWN`.
+
+**Upgrading to 26.12.01.** Those cases used to be `FAILED` with `NOTIFICATION_PROVIDER_ERROR`, and counted in
+`pyfly_notifications_failed_total`. If you send `FAILED` messages again, that is still right; look at `UNKNOWN` ones,
+and at `pyfly_notifications_unknown_total`, on their own.
 
 ## Inline images
 

@@ -145,12 +145,16 @@ class PyFlyApplication:
         self._context = ApplicationContext(self.config)
 
         # Auto-discover beans from scanned packages (logging deferred to startup)
+        # A module that cannot be imported leaves its beans out, with a warning, or stops the start.
         self._scan_results: list[tuple[str, int]] = []
+        strict = str(self.config.get("pyfly.context.fail-on-scan-error", "false")).lower() in ("true", "1", "yes")
         for package in self._scan_packages:
             try:
-                count = scan_package(package, self._context.container)
+                count = scan_package(package, self._context.container, strict=strict)
                 self._scan_results.append((package, count))
             except ImportError as e:
+                if strict:
+                    raise
                 self._logger.warning("scan_failed", package=package, error=str(e))
 
     @property

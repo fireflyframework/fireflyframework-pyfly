@@ -4,9 +4,11 @@
 
 from __future__ import annotations
 
+from pyfly.config.auto import unknown_provider
 from pyfly.container.bean import bean
-from pyfly.context.conditions import auto_configuration, conditional_on_property
+from pyfly.context.conditions import auto_configuration, conditional_on_missing_bean, conditional_on_property
 from pyfly.core.config import Config
+from pyfly.observability.ports import MetricsRecorder
 from pyfly.webhooks.event_listener import InMemoryWebhookEventStore, WebhookEventStore
 from pyfly.webhooks.processor import WebhookProcessor
 
@@ -15,6 +17,7 @@ from pyfly.webhooks.processor import WebhookProcessor
 @conditional_on_property("pyfly.webhooks.enabled", having_value="true")
 class WebhooksAutoConfiguration:
     @bean
+    @conditional_on_missing_bean(WebhookEventStore)
     def webhook_event_store(self, config: Config) -> WebhookEventStore:
         """Build the idempotency store selected by ``pyfly.webhooks.idempotency.provider``.
 
@@ -26,7 +29,9 @@ class WebhooksAutoConfiguration:
           backed by a ``redis.asyncio`` client built from
           ``pyfly.webhooks.idempotency.redis.url`` (default ``redis://localhost:6379/0``)
           with a TTL of ``pyfly.webhooks.idempotency.ttl-seconds`` seconds
-          (default ``86400``).  Requires the ``redis`` extra (``redis[asyncio]``).
+          (default ``86400``); an event being handled is claimed for at most
+          ``pyfly.webhooks.idempotency.claim-seconds`` (default ``300``).
+          Requires the ``redis`` extra (``redis[asyncio]``).
         """
         provider = str(config.get("pyfly.webhooks.idempotency.provider", "in-memory"))
 
@@ -45,11 +50,14 @@ class WebhooksAutoConfiguration:
             redis_url = str(config.get("pyfly.webhooks.idempotency.redis.url", "redis://localhost:6379/0"))
             ttl = int(str(config.get("pyfly.webhooks.idempotency.ttl-seconds", "86400")))
             client = aioredis.from_url(redis_url)
-            return RedisWebhookEventStore(client, ttl_seconds=ttl)
+            claim = int(str(config.get("pyfly.webhooks.idempotency.claim-seconds", "300")))
+            return RedisWebhookEventStore(client, ttl_seconds=ttl, claim_seconds=claim)
 
+        if provider not in ("in-memory", "memory"):
+            raise unknown_provider("pyfly.webhooks.idempotency.provider", provider, "in-memory", "redis")
         # Default: in-memory (no extra dependencies)
         return InMemoryWebhookEventStore()
 
     @bean
-    def webhook_processor(self, store: WebhookEventStore) -> WebhookProcessor:
-        return WebhookProcessor(event_store=store)
+    def webhook_processor(self, store: WebhookEventStore, metrics: MetricsRecorder | None = None) -> WebhookProcessor:
+        return WebhookProcessor(event_store=store, metrics=metrics)

@@ -29,6 +29,7 @@ and the full reference of framework defaults.
    - [Layer 3: Profile Overlays](#layer-3-profile-overlays)
    - [Layer 4: Environment Variables](#layer-4-environment-variables)
    - [Deep Merge Behavior](#deep-merge-behavior)
+   - [Provider Names](#provider-names)
    - [Remote Config Import (Config Server)](#remote-config-import-config-server)
 8. [Environment Variable Overrides](#environment-variable-overrides)
    - [Naming Convention](#naming-convention)
@@ -694,6 +695,37 @@ pyfly:
 
 ---
 
+## Provider Names
+
+Several modules choose an adapter by name: `pyfly.eda.provider`, `pyfly.messaging.provider`, `pyfly.cache.provider`,
+`pyfly.session.store`, `pyfly.idp.provider`, `pyfly.ecm.storage.provider`, `pyfly.ecm.esignature.provider`,
+`pyfly.notifications.<channel>.provider`, `pyfly.transactional.persistence.provider`,
+`pyfly.webhooks.idempotency.provider`, `pyfly.security.oauth2.token-store.provider` and
+`pyfly.scheduling.lock.provider`. A name a module does not know stops the start with a `ValueError` that gives the
+key and the names it knows. The same holds for the other keys that choose among a few names:
+`pyfly.notifications.template.engine`, `pyfly.notifications.preference.store`, `pyfly.scheduling.executor.type`,
+`pyfly.config-server.backend.type`, `pyfly.rule-engine.mode`, `pyfly.session.concurrency.strategy`,
+`pyfly.eda.serialization-format`, `pyfly.observability.tracing.exporter`, `pyfly.web.json.property-naming-strategy`,
+`pyfly.management.endpoint.health.show-details` and `show-components`, `pyfly.logging.redaction.mask` and
+`pyfly.server.http`. Only the ones that change how things look, `pyfly.banner.mode`, `pyfly.logging.format` and
+`pyfly.logging.level.*`, fall back to their default, with a warning. A bean of your own for the port (`SmsProvider`,
+`ESignatureAdapter`, `IdpAdapter`, `DistributedLock`…) replaces the module's adapter, and then the name is yours to
+choose.
+
+A key that is not set gives the module's default. Some defaults are stand-ins for development that keep data in
+memory or only pretend to send. The SMS and push ones log a warning at the start when nobody chose them; name the
+stand-in (`dummy`) to say that it is what you want. E-signatures have no default: an application that signs names its
+provider, or `noop` for the stand-in.
+
+**Upgrading to 26.12.01.** An unknown name in `pyfly.eda.provider`, `pyfly.messaging.provider`, `pyfly.idp.provider`,
+`pyfly.ecm.*.provider`, `pyfly.notifications.sms.provider`, `pyfly.notifications.push.provider`,
+`pyfly.transactional.persistence.provider`, `pyfly.webhooks.idempotency.provider`,
+`pyfly.security.oauth2.token-store.provider` or `pyfly.scheduling.lock.provider` used to give the in-memory adapter or
+the stand-in without a word, so an envelope could be marked as signed with nobody asked to sign it. The other keys
+above took their default: a mistyped `reject-new` closed the oldest session instead of refusing the new one. An
+application with such a name no longer starts: correct it,
+or register your adapter as a bean of the port.
+
 ## Remote Config Import (Config Server)
 
 PyFly can import configuration from a remote [config server](config-server.md) at
@@ -1098,6 +1130,13 @@ Every key can be overridden in your config file or via environment variables.
 | `pyfly.app.version` | `"0.1.0"` | Application version string. |
 | `pyfly.app.description` | `""` | Human-readable application description. |
 
+### Context Defaults
+
+| Key | Default | Description |
+|---|---|---|
+| `pyfly.context.fail-on-scan-error` | `false` | Fail when a module of a scanned package cannot be imported. By default its beans are left out, with the warning `module_not_scanned`. |
+| `pyfly.context.allow-unresolvable-beans` | `false` | Start without the singletons that cannot be built, with a warning for each, instead of failing. |
+
 ### Profiles Defaults
 
 | Key | Default | Description |
@@ -1265,7 +1304,7 @@ browser form behavior, and a runnable application.
 | `pyfly.server.workers` | `0` | Number of worker processes (0 = CPU count). |
 | `pyfly.server.backlog` | `1024` | TCP connection backlog. |
 | `pyfly.server.graceful-timeout` | `30` | Graceful shutdown timeout in seconds. |
-| `pyfly.server.http` | `"auto"` | HTTP implementation: `auto`, `h11`, `httptools`. |
+| `pyfly.server.http` | `"auto"` | HTTP version, read by Granian: `auto`, `1`, or `2`. |
 | `pyfly.server.keep-alive-timeout` | `5` | Keep-alive timeout in seconds. |
 
 ### Admin Defaults

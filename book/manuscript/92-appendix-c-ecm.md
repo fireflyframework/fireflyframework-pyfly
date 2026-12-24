@@ -227,7 +227,7 @@ it suitable for development and testing without external services.
 
 | Adapter class | `pyfly.ecm.esignature.provider` value | Notes |
 |---|---|---|
-| `NoOpESignatureAdapter` | `noop` (default) | Returns stub envelopes; safe for dev/test |
+| `NoOpESignatureAdapter` | `noop` | Marks every envelope as signed; for dev/test only. There is no default: an application that signs names its provider |
 | `DocuSignESignatureAdapter` | `docusign` | REST API calls via `httpx` |
 | `AdobeSignESignatureAdapter` | `adobe` | REST API calls via `httpx` |
 | `LogaltyESignatureAdapter` | `logalty` | REST API calls via `httpx` |
@@ -286,8 +286,8 @@ pyfly:
 :::
 
 !!! tip "Start with local + noop"
-    In development, omit the `provider` keys and let the defaults take effect:
-    `local` storage uses a fresh temp directory and `noop` e-signature returns
+    In development, omit the storage `provider` and set the e-signature one to
+    `noop`: `local` storage uses a fresh temp directory and `noop` returns
     deterministic stub data. No external services needed.
 
 ---

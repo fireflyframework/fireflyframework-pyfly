@@ -935,3 +935,23 @@ async def test_a_group_of_every_destination_starting_early_is_not_given_the_even
     assert await outbox.register("everything", None, start="earliest") is True
     assert [p.envelope.event_type for p in await outbox.pending("everything")] == ["order.placed"]
     assert [p.envelope.event_type for p in await outbox.pending(private)] == ["stored"]
+
+
+async def test_an_event_no_handler_subscribes_to_is_kept_on_request(relational_backend: RelationalBackend) -> None:
+    """It used to be settled as delivered without a word; it still is by default, with a warning and a count."""
+    engine = relational_backend.create_engine()
+    settled = await _bus(engine, group="settles")
+    kept = await _bus(engine, group="keeps", unmatched_events="dead-letter")
+    for bus in (settled, kept):
+        bus.subscribe("order.*", Recorder())
+        await bus.relay.run_once()  # registers the group
+    await settled.publish("orders", "order_placed", {"n": 1})
+
+    await _drain(settled.relay)
+    await _drain(kept.relay)
+
+    assert [bus.relay.counters.unmatched for bus in (settled, kept)] == [1, 1]
+    assert await settled.outbox.dead_letters("settles") == []
+    (dead,) = await kept.outbox.dead_letters("keeps")
+    assert (dead.event.event_type, dead.event.payload, dead.subscription) == ("order_placed", {"n": 1}, "(no handler)")
+    assert await _count(engine, TABLES.deliveries.name) == 0

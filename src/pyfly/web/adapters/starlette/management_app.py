@@ -78,7 +78,7 @@ def create_management_app(
 
     filters: list[WebFilter] = [
         RequestContextFilter(),
-        CorrelationFilter(),
+        CorrelationFilter.from_context(context),
         TracingFilter.from_context(context),
         TransactionIdFilter(),
         SecurityHeadersFilter(),

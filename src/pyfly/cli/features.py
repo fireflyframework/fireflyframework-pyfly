@@ -120,7 +120,24 @@ def _patch_pyproject(root: Path, *, add: list[str] | None = None, remove: list[s
         err_console.print("[error]✗[/error] Could not find a 'pyfly[...]' dependency to update.")
         return False
     path.write_text(new_text)
+    _warn_of_pypi(new_text)
     return True
+
+
+def _warn_of_pypi(text: str) -> None:
+    """Say that a dependency on the bare name installs another project: pyfly is not on PyPI, and that name is."""
+    sources = tomllib.loads(text).get("tool", {}).get("uv", {}).get("sources", {})
+    named = "pyfly" in sources or any(
+        (match.group("rest") or "").lstrip().startswith("@") for match in _PYFLY_DEP_RE.finditer(text)
+    )
+    if not named:
+        err_console.print(
+            "! This project depends on 'pyfly' by its name alone, and the 'pyfly' on PyPI is another project. Take it "
+            f"from its GitHub release: pyfly[...] @ {native_release_wheel_url()}",
+            style="warning",
+            markup=False,
+            soft_wrap=True,
+        )
 
 
 def _validate(names: tuple[str, ...]) -> list[str]:

@@ -8,6 +8,7 @@ import logging
 import tempfile
 from typing import Any
 
+from pyfly.config.auto import chosen_name
 from pyfly.config_server.backend import ConfigBackend, FilesystemConfigBackend
 from pyfly.config_server.server import ConfigServer
 from pyfly.container.bean import bean
@@ -36,7 +37,7 @@ def _build_backend(config: Config) -> ConfigBackend:
        legacy ``pyfly.config-server.native.search-locations``), falling back to
        a throwaway tempdir.
     """
-    backend_type = str(config.get("pyfly.config-server.backend.type") or "").lower()
+    backend_type = chosen_name(config, "pyfly.config-server.backend.type", "filesystem", "git")
 
     if backend_type == "git":
         git_uri: Any = config.get("pyfly.config-server.backend.git.uri")
