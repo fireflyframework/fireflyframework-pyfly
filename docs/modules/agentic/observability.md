@@ -679,6 +679,13 @@ Runtime methods:
 - `spend(rule_name)` returns accumulated spend for the current window bucket;
   `reset(rule_name=None)` clears one rule (or all).
 
+> **The totals belong to one process.** They live in memory: each worker or replica counts its
+> own spend, and a restart starts from zero, in `MONTHLY` and `LIFETIME` windows too. With four
+> workers, a limit of 5 USD can become 20 USD. Use a gate to stop a run that goes wrong. For a
+> limit that covers a deployment, keep the ledger in your database: reserve an amount from
+> [`quote_model_price()`](#pre-effect-text-rate-quotes) in a transaction before the call, and
+> settle it with the recorded cost afterwards.
+
 For the single-tenant case, the `budget_limit_usd` config field auto-installs a
 runtime-wide HARD `BudgetRule` (`name="config_global"`) on the default tracker.
 

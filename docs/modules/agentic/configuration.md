@@ -58,7 +58,7 @@ These limits are local runtime controls, not provider account quotas.
 | `qos_min_confidence` | `float` | `0.7` | `PYFLY_AGENTIC_QOS_MIN_CONFIDENCE` | Minimum confidence threshold for QoS guards. |
 | `qos_consistency_runs` | `int` | `3` | `PYFLY_AGENTIC_QOS_CONSISTENCY_RUNS` | Number of runs for consistency checking. |
 | `cost_tracking_enabled` | `bool` | `True` | `PYFLY_AGENTIC_COST_TRACKING_ENABLED` | Whether usage and cost tracking is active. |
-| `budget_limit_usd` | `float \| None` | `None` | `PYFLY_AGENTIC_BUDGET_LIMIT_USD` | Hard budget limit in USD. When exceeded, a ``BudgetExceededError`` is raised (it is a hard gate, not a warning). The gate enforces only over models that can be **priced** |
+| `budget_limit_usd` | `float \| None` | `None` | `PYFLY_AGENTIC_BUDGET_LIMIT_USD` | Hard budget limit in USD. When exceeded, a ``BudgetExceededError`` is raised (it is a hard gate, not a warning). The total belongs to one process: each worker counts its own spend and a restart starts from zero. The gate enforces only over models that can be **priced** |
 | `cost_strict` | `bool` | `False` | `PYFLY_AGENTIC_COST_STRICT` | When true, `resolve_cost` raises `UnknownModelCostError` instead of returning ``None`` when no resolver can price the model. Equivalent env var: ``PYFLY_AGENTIC_COST_STRICT``. |
 | `memory_backend` | `Literal['in_memory', 'file', 'relational', 'postgres', 'mongodb']` | `'in_memory'` | `PYFLY_AGENTIC_MEMORY_BACKEND` | Explicit working-fact backend; unknown selectors fail validation. |
 | `memory_max_conversation_tokens` | `int` | `128000` | `PYFLY_AGENTIC_MEMORY_MAX_CONVERSATION_TOKENS` | Maximum tokens retained in conversation memory per conversation. |
