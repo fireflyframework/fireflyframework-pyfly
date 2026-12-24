@@ -70,6 +70,10 @@ class Jinja2TemplateEngine:
         self._templates = templates
         self._env: object | None = None  # lazy; avoids import at module load time
 
+    def register(self, template_id: str, source: str) -> None:
+        """Add the template *template_id*, or replace it: the engine the auto-configuration builds starts empty."""
+        self._templates[template_id] = source
+
     def _get_env(self) -> object:
         if self._env is None:
             try:

@@ -16,7 +16,11 @@
 from __future__ import annotations
 
 import importlib
-from typing import Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pyfly.core.config import Config
 
 
 class AutoConfiguration:
@@ -42,6 +46,19 @@ def unknown_provider(key: str, value: str, *known: str) -> ValueError:
     """The error of a configuration key that names an adapter nobody knows. Raise it rather than take a default one:
     a mistyped name must not become an in-memory store, or an adapter that only pretends to send."""
     return ValueError(f"Unknown {key} {value!r}; choose {', '.join(known[:-1])} or {known[-1]}.")
+
+
+def chosen_name(config: Config, key: str, *known: str, aliases: Mapping[str, str] | None = None) -> str:
+    """The name *key* chooses, in any case, among *known*, whose first one is the default. *aliases* are other
+    spellings of them. Any other name is refused (:func:`unknown_provider`)."""
+    value = config.get(key)
+    if value is None:
+        return known[0]
+    name = str(value).strip()
+    chosen = {**{option.lower(): option for option in known}, **(aliases or {})}.get(name.lower())
+    if chosen is None:
+        raise unknown_provider(key, name, *known)
+    return chosen
 
 
 def discover_auto_configurations() -> list[type]:

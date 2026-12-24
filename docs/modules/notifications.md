@@ -97,6 +97,7 @@ from pyfly.notifications.template import Jinja2TemplateEngine
 engine = Jinja2TemplateEngine({
     "welcome": "<h1>Hello, {{ name }}!</h1>",
 })
+engine.register("goodbye", "<p>Goodbye, {{ name }}.</p>")   # or later, on the auto-configured bean
 service = DefaultEmailService(provider=provider, template_engine=engine)
 
 await service.send(EmailMessage(
@@ -112,7 +113,7 @@ await service.send(EmailMessage(
 
 | Key | Values | Default | Effect |
 |-----|--------|---------|--------|
-| `pyfly.notifications.template.engine` | `jinja2` \| `none` | `none` | `jinja2` registers a `Jinja2TemplateEngine` bean; `none` disables local rendering and provider-native `template_id` routing is used instead |
+| `pyfly.notifications.template.engine` | `jinja2` \| `none` | `none` | `jinja2` registers a `Jinja2TemplateEngine` bean, empty until you `register()` templates; `none` disables local rendering and provider-native `template_id` routing is used instead |
 
 ## Preferences / opt-out
 
@@ -176,6 +177,15 @@ made in this case.
 | Key | Values | Default | Effect |
 |-----|--------|---------|--------|
 | `pyfly.notifications.preference.store` | `memory` \| `none` | `none` | `memory` registers an `InMemoryPreferenceService` bean; `none` disables opt-out suppression entirely |
+
+The in-memory service forgets the choices when the process ends, so keep them in a store of your own in production:
+a bean that implements `NotificationPreferenceService` is used whatever the key says. A `NotificationTemplateEngine`
+bean of your own replaces the template engine in the same way. Any other name in these two keys stops the start.
+
+**Upgrading to 26.12.01.** The auto-configured services never received the preference service, the template engine or
+the metrics: messages went to people who had opted out, a `template_id` went to the provider, and nothing was counted.
+They receive them now. With `template.engine: jinja2`, a message whose `template_id` is not registered raises
+`KeyError`: register the template, or remove the key if the ids are the provider's.
 
 ## Metrics
 

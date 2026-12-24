@@ -374,6 +374,10 @@ class Container:
         """Whether a bean registered under exactly *cls* exists."""
         return cls in self._registrations
 
+    def has_bean_of(self, cls: type) -> bool:
+        """Whether a bean of *cls*, or one bound to it as its interface, exists."""
+        return self.contains_type(cls) or bool(self._bound_registrations(cls))
+
     def get_registration(self, cls: type) -> Registration | None:
         """Return the :class:`Registration` for *cls*, or ``None`` if unregistered."""
         return self._registrations.get(cls)

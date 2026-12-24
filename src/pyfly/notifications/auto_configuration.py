@@ -31,9 +31,9 @@ from __future__ import annotations
 
 import logging
 import ssl
-from typing import Annotated, Any
+from typing import Annotated
 
-from pyfly.config.auto import unknown_provider
+from pyfly.config.auto import chosen_name, unknown_provider
 from pyfly.config.properties.client import ClientTlsProperties
 from pyfly.config.properties.data import parse_bool
 from pyfly.container import Qualifier
@@ -41,11 +41,14 @@ from pyfly.container.bean import bean
 from pyfly.context.conditions import auto_configuration, conditional_on_missing_bean, conditional_on_property
 from pyfly.core.config import Config
 from pyfly.notifications.ports import EmailProvider, PushProvider, SmsProvider
+from pyfly.notifications.preferences import NotificationPreferenceService
 from pyfly.notifications.services import (
     DefaultEmailService,
     DefaultPushService,
     DefaultSmsService,
 )
+from pyfly.notifications.template import NotificationTemplateEngine
+from pyfly.observability.ports import MetricsRecorder
 
 _logger = logging.getLogger(__name__)
 
@@ -124,32 +127,31 @@ class NotificationsAutoConfiguration:
         return context
 
     @bean
-    def template_engine(self, config: Config) -> Any:
+    @conditional_on_missing_bean(NotificationTemplateEngine)
+    def template_engine(self, config: Config) -> NotificationTemplateEngine | None:
         """Build a Jinja2TemplateEngine when ``pyfly.notifications.template.engine=jinja2``.
 
-        Returns ``None`` when jinja2 is absent or the config value is ``none``.
-        Bean consumers must accept ``| None``.
+        Returns ``None`` when the config value is ``none``. Bean consumers must accept ``| None``.
         """
-        engine_cfg = str(config.get("pyfly.notifications.template.engine", "none")).lower()
-        if engine_cfg != "jinja2":
+        if chosen_name(config, "pyfly.notifications.template.engine", "none", "jinja2") == "none":
             return None
         try:
             import jinja2  # noqa: F401, PLC0415
-        except ImportError:
-            return None
+        except ImportError as exc:
+            raise ValueError("pyfly.notifications.template.engine=jinja2 requires pyfly[notifications].") from exc
         from pyfly.notifications.template import Jinja2TemplateEngine
 
         # An empty template registry — callers register templates at runtime.
         return Jinja2TemplateEngine(templates={})
 
     @bean
-    def preference_service(self, config: Config) -> Any:
+    @conditional_on_missing_bean(NotificationPreferenceService)
+    def preference_service(self, config: Config) -> NotificationPreferenceService | None:
         """Build an InMemoryPreferenceService when ``pyfly.notifications.preference.store=memory``.
 
         Returns ``None`` when disabled.  Bean consumers must accept ``| None``.
         """
-        store_cfg = str(config.get("pyfly.notifications.preference.store", "none")).lower()
-        if store_cfg != "memory":
+        if chosen_name(config, "pyfly.notifications.preference.store", "none", "memory") == "none":
             return None
         from pyfly.notifications.preferences import InMemoryPreferenceService
 
@@ -159,9 +161,9 @@ class NotificationsAutoConfiguration:
     def email_service(
         self,
         provider: EmailProvider,
-        template_engine: Any | None = None,
-        preference_service: Any | None = None,
-        metrics: Any | None = None,
+        template_engine: NotificationTemplateEngine | None = None,
+        preference_service: NotificationPreferenceService | None = None,
+        metrics: MetricsRecorder | None = None,
     ) -> DefaultEmailService:
         return DefaultEmailService(
             provider=provider,
@@ -196,8 +198,8 @@ class NotificationsAutoConfiguration:
     def sms_service(
         self,
         provider: SmsProvider,
-        preference_service: Any | None = None,
-        metrics: Any | None = None,
+        preference_service: NotificationPreferenceService | None = None,
+        metrics: MetricsRecorder | None = None,
     ) -> DefaultSmsService:
         return DefaultSmsService(
             provider=provider,
@@ -230,8 +232,8 @@ class NotificationsAutoConfiguration:
     def push_service(
         self,
         provider: PushProvider,
-        preference_service: Any | None = None,
-        metrics: Any | None = None,
+        preference_service: NotificationPreferenceService | None = None,
+        metrics: MetricsRecorder | None = None,
     ) -> DefaultPushService:
         return DefaultPushService(
             provider=provider,

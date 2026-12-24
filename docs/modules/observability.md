@@ -129,6 +129,11 @@ Both `MetricsRecorder` and `NoOpMetricsRecorder` are exported from
 
 ### MetricsRegistry
 
+With the auto-configuration, every module that counts something receives the registry: the command and query buses,
+the transactions, notifications, webhooks and rules. A `MetricsRecorder` bean of your own takes its place in the
+modules that ask for the port. Before 26.12.01 the registry was created after those modules, and they counted
+nothing: expect their series to appear with the upgrade.
+
 `MetricsRegistry` is a thin wrapper around the `prometheus_client` library. It
 provides a clean API for creating counters and histograms, and it guarantees that
 each metric name is registered only once -- duplicate calls to `counter()` or

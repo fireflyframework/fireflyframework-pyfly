@@ -36,11 +36,15 @@ try:
 except ImportError:
     MeterProvider = object  # type: ignore[misc,assignment]
 
+from pyfly.config.auto import chosen_name
 from pyfly.container.bean import bean
+from pyfly.container.container import Container
+from pyfly.container.ordering import HIGHEST_PRECEDENCE, order
 from pyfly.context.conditions import auto_configuration, conditional_on_class, conditional_on_missing_bean
 from pyfly.context.lifecycle import pre_destroy
 from pyfly.core.config import Config
 from pyfly.kernel.lifecycle import disposal_deferred
+from pyfly.observability.ports import MetricsRecorder
 
 _logger = logging.getLogger(__name__)
 
@@ -52,11 +56,17 @@ def _register_global(config: Config, signal: str) -> bool:
 @auto_configuration
 @conditional_on_class("prometheus_client")
 @conditional_on_missing_bean(MetricsRegistry)
+@order(HIGHEST_PRECEDENCE)
 class MetricsAutoConfiguration:
-    """Auto-configures a MetricsRegistry bean when prometheus_client is installed."""
+    """Auto-configures a MetricsRegistry bean when prometheus_client is installed. It comes before the modules that
+    count something: they take the registry as optional, and went without when it was not there yet."""
 
     @bean
-    def metrics_registry(self) -> MetricsRegistry:
+    def metrics_registry(self, container: Container | None = None) -> MetricsRegistry:
+        """The registry, which is also the ``MetricsRecorder`` of the modules that ask for the port, unless the
+        application has one of its own."""
+        if container is not None and not container.has_bean_of(MetricsRecorder):
+            container.bind(MetricsRecorder, MetricsRegistry)
         return MetricsRegistry()
 
     # NOTE: The HTTP ``MetricsFilter`` is NOT registered as a bean. It must join
@@ -181,8 +191,10 @@ class TracingAutoConfiguration:
             otlp_endpoint = TracingAutoConfiguration._otlp_traces_endpoint(general_endpoint)
         else:
             otlp_endpoint = None
-        kind = str(config.get("pyfly.observability.tracing.exporter", "")).strip().lower()
-        if not kind:
+        key = "pyfly.observability.tracing.exporter"
+        if str(config.get(key) or "").strip():
+            kind = chosen_name(config, key, "none", "otlp", "console")
+        else:
             kind = "otlp" if otlp_endpoint else "none"
 
         if kind == "console":
