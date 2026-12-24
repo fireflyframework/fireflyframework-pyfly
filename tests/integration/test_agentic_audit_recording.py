@@ -3,6 +3,7 @@
 """Mandatory native Agentic boundaries use real journals, never AgentEvents listeners."""
 
 import asyncio
+import json
 
 import pytest
 from pydantic_ai import ModelRetry
@@ -160,7 +161,7 @@ CLAUDE_REPLY = {
 }
 
 
-def claude(transport: str, client):
+def claude(transport: str, client, model_name: str = "claude-haiku-5-5"):
     """The SDK's own Anthropic adapter over a fake transport, directly and on Bedrock."""
     from anthropic import AsyncAnthropic, AsyncAnthropicBedrock
     from pydantic_ai.models.anthropic import AnthropicModel
@@ -168,7 +169,7 @@ def claude(transport: str, client):
 
     if transport == "anthropic":
         sdk = AsyncAnthropic(api_key="fixture-key", base_url="https://fixture.invalid", http_client=client)
-        return AnthropicModel("claude-haiku-5-5", provider=AnthropicProvider(anthropic_client=sdk)), sdk
+        return AnthropicModel(model_name, provider=AnthropicProvider(anthropic_client=sdk)), sdk
     sdk = AsyncAnthropicBedrock(
         aws_access_key="fixture", aws_secret_key="fixture", aws_region="eu-west-1", http_client=client
     )
@@ -212,6 +213,149 @@ async def test_each_claude_request_is_one_attempt_and_one_record(
             assert "private" not in b"".join(entry.to_bytes() for entry in entries).decode()
         finally:
             await app.aclose()
+
+
+STALE_THINKING = {
+    "type": "error",
+    "error": {
+        "type": "invalid_request_error",
+        "message": "messages.1.content.0: The block is bound to a different conversation",
+    },
+}
+
+
+@pytest.mark.parametrize("streamed", [False, True], ids=["request", "stream"])
+@pytest.mark.parametrize("model_name", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"])
+async def test_a_second_request_that_the_claude_adapter_makes_by_itself_is_never_sent(
+    relational_backend: RelationalBackend, model_name: str, streamed: bool, caplog
+):
+    """The adapter answers this rejection by sending the conversation again without its thinking."""
+    import httpx2
+    from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ThinkingPart, UserPromptPart
+
+    _, journal, recorder = await setup(relational_backend)
+    app = runtime(recorder)
+    calls = []
+
+    def answer(request):
+        calls.append(True)
+        return httpx2.Response(400, json=STALE_THINKING) if len(calls) == 1 else httpx2.Response(200, json=CLAUDE_REPLY)
+
+    history = [
+        ModelRequest(parts=[UserPromptPart("fixture")]),
+        ModelResponse(
+            parts=[ThinkingPart("fixture", signature="moved", provider_name="anthropic"), TextPart("fixture")],
+            provider_name="anthropic",
+            model_name=model_name,
+        ),
+    ]
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as client:
+        model, _ = claude("anthropic", client, model_name)
+        agent = app.agent_factory.create("moved-history", model=model, model_settings={"max_tokens": 3000})
+        try:
+            with pytest.raises(AuditEffectUncertain):
+                if streamed:
+                    async with await agent.run_stream("fixture", message_history=history) as stream:
+                        await stream.get_output()
+                else:
+                    await agent.run("fixture", message_history=history)
+        finally:
+            await app.aclose()
+    assert calls == [True]
+    outcomes = [e.event.outcome for e in await journal.read(SCOPE) if e.event.event_type == "agentic.model.request"]
+    assert outcomes == ["intent", "unknown"]
+    assert "second HTTP request" in caplog.text
+
+
+async def test_a_message_thread_that_the_provider_rejects_is_not_sent_again_without_it(
+    relational_backend: RelationalBackend,
+):
+    import httpx2
+
+    _, _, recorder = await setup(relational_backend)
+    app = runtime(recorder)
+    calls = []
+
+    def answer(request):
+        calls.append(True)
+        details = {"error_code": "thread_unsupported_request"}
+        error = {"type": "invalid_request_error", "message": "fixture", "details": details}
+        return httpx2.Response(400, json={"type": "error", "error": error})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as client:
+        model, _ = claude("anthropic", client)
+        settings = {"max_tokens": 200, "anthropic_previous_message_id": "auto"}
+        agent = app.agent_factory.create("thread", model=model, model_settings=settings)
+        try:
+            with pytest.raises(AuditEffectUncertain):
+                await agent.run("fixture")
+        finally:
+            await app.aclose()
+    assert calls == [True]
+
+
+async def test_a_claude_stream_is_delivered_and_recorded_once(relational_backend: RelationalBackend):
+    import httpx2
+
+    _, journal, recorder = await setup(relational_backend)
+    app = runtime(recorder)
+    message = {**CLAUDE_REPLY, "content": [], "stop_reason": None}
+    events = [
+        {"type": "message_start", "message": message},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "fixture reply"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 3}},
+        {"type": "message_stop"},
+    ]
+    body = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
+    calls = []
+
+    def answer(request):
+        calls.append(True)
+        return httpx2.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as client:
+        model, _ = claude("anthropic", client)
+        agent = app.agent_factory.create("stream", model=model, model_settings={"max_tokens": 200})
+        try:
+            async with await agent.run_stream("fixture") as stream:
+                assert await stream.get_output() == "fixture reply"
+        finally:
+            await app.aclose()
+    assert calls == [True]
+    outcomes = [e.event.outcome for e in await journal.read(SCOPE) if e.event.event_type == "agentic.model.request"]
+    assert outcomes == ["intent", "observed"]
+
+
+async def test_the_recorded_claude_request_keeps_the_borrowed_http_client(relational_backend: RelationalBackend):
+    import httpx2
+
+    _, journal, recorder = await setup(relational_backend)
+    app = runtime(recorder)
+    seen, hooked = [], []
+
+    def answer(request):
+        seen.append(request)
+        return httpx2.Response(200, json=CLAUDE_REPLY)
+
+    async def hook(request):
+        hooked.append(request.url.path)
+
+    client = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(answer), headers={"x-host": "fixture"}, event_hooks={"request": [hook]}
+    )
+    model, _ = claude("anthropic", client)
+    try:
+        agent = app.agent_factory.create("borrowed", model=model, model_settings={"max_tokens": 200})
+        for _ in range(2):
+            assert (await agent.run("fixture private prompt")).output == "fixture private reply"
+        assert [request.headers["x-host"] for request in seen] == ["fixture"] * 2
+        assert hooked == ["/v1/messages"] * 2
+        assert not client.is_closed
+    finally:
+        await app.aclose()
+        await client.aclose()
 
 
 @pytest.mark.parametrize("retries", [None, 0], ids=["sdk-retries", "one-attempt"])

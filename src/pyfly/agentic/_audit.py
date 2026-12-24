@@ -43,8 +43,9 @@ def _is_sdk_model(model: object, module: str, name: str) -> bool:
 def _require_model_adapter(model: object) -> None:
     """Admit only adapters whose request is one HTTP attempt, so one record describes one attempt.
 
-    OpenAI and Anthropic honor the per-request ``max_retries=0`` that the audit sets. The Bedrock Converse
-    adapter has no such setting: its client must have been built with a single attempt.
+    OpenAI and Anthropic honor the per-request ``max_retries=0`` that the audit sets, and the recorded model stops
+    the requests that the Anthropic adapter repeats by itself. The Bedrock Converse adapter has no such setting:
+    its client must have been built with a single attempt.
     """
     from pydantic_ai.models.function import FunctionModel
     from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
@@ -222,6 +223,13 @@ class _RecordedModel(WrapperModel):
         super().__init__(model)
         self._invocation = invocation
 
+    def _one_attempt(self) -> Model:
+        if not _is_sdk_model(self.wrapped, "anthropic", "AnthropicModel"):
+            return self.wrapped
+        from pyfly.agentic.models.adapters.single_attempt import single_attempt
+
+        return single_attempt(self.wrapped)
+
     async def request(
         self,
         messages: list[ModelMessage],
@@ -230,7 +238,7 @@ class _RecordedModel(WrapperModel):
     ) -> ModelResponse:
         settings, parameters = self.wrapped.prepare_request(model_settings, model_request_parameters)
         async with self._invocation.effect("model.request", self.wrapped.model_name) as effect:
-            response = await self.wrapped.request(messages, settings, parameters)
+            response = await self._one_attempt().request(messages, settings, parameters)
             effect.enrich(usage=_usage(response))
             return response
 
@@ -245,7 +253,7 @@ class _RecordedModel(WrapperModel):
         settings, parameters = self.wrapped.prepare_request(model_settings, model_request_parameters)
         async with (
             self._invocation.effect("model.request", self.wrapped.model_name) as effect,
-            self.wrapped.request_stream(messages, settings, parameters, run_context) as response,
+            self._one_attempt().request_stream(messages, settings, parameters, run_context) as response,
         ):
             yield response
             result = response.get()
