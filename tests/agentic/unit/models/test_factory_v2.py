@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import os
+from dataclasses import replace
+
 import httpx
 import pytest
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
 
 from pyfly.agentic.models import (
     Credential,
+    ModelBuildError,
     ModelFactory,
     ModelOptions,
     ModelOptionsError,
@@ -133,11 +137,14 @@ async def test_no_explicit_credential_reads_the_openai_environment(
     assert model.client.api_key == "environment-test-key"
 
 
-async def test_custom_endpoint_can_read_environment_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_custom_endpoint_gets_the_openai_key_only_when_the_specification_carries_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "environment-test-key")
-    model = await ModelFactory().build(
-        ModelSpec(provider="local-gateway", model="custom", base_url="https://gateway.example/v1")
-    )
+    spec = ModelSpec(provider="local-gateway", model="custom", base_url="https://gateway.example/v1")
+    with pytest.raises(ModelBuildError, match="OPENAI_API_KEY would be sent"):
+        await ModelFactory().build(spec)
+    model = await ModelFactory().build(replace(spec, credential=Credential.api_key(os.environ["OPENAI_API_KEY"])))
     assert model.client.api_key == "environment-test-key"
 
 

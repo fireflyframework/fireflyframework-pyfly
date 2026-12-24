@@ -10,7 +10,7 @@ from types import TracebackType
 from typing import Any, Self, cast
 
 import httpx
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from pydantic_ai.models import Model
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
 from pydantic_ai.models.openrouter import OpenRouterModel
@@ -19,7 +19,6 @@ from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 
-from pyfly.agentic.models._endpoints import OPENAI, endpoint_for
 from pyfly.agentic.models.spec import ModelClientPolicy, ModelSpec
 from pyfly.client.ports.outbound import StreamingHttpClientPort
 
@@ -129,6 +128,17 @@ class _OwnedOpenRouterProvider(_OwnedProvider):
         return OpenRouterProvider.model_profile(model_name)
 
 
+def _http_client(policy: ModelClientPolicy) -> Any:
+    """The transport of an owned client. It never follows a redirect: nobody chose that address."""
+    if policy.http_client is None:
+        return DefaultAsyncHttpxClient(follow_redirects=False)
+    return httpx.AsyncClient(
+        transport=_PortTransport(cast(StreamingHttpClientPort, policy.http_client), policy.connect_timeout),
+        follow_redirects=False,
+        trust_env=False,
+    )
+
+
 def build_openrouter_provider(
     spec: ModelSpec, secret: str | None, policy: ModelClientPolicy
 ) -> _OwnedOpenRouterProvider:
@@ -143,15 +153,10 @@ def build_openrouter_provider(
         "api_key": secret,
         "max_retries": policy.max_retries,
         "default_headers": headers,
+        "http_client": _http_client(policy),
     }
     if policy.timeout is not None:
         kwargs["timeout"] = policy.timeout
-    if policy.http_client is not None:
-        kwargs["http_client"] = httpx.AsyncClient(
-            transport=_PortTransport(cast(StreamingHttpClientPort, policy.http_client), policy.connect_timeout),
-            follow_redirects=False,
-            trust_env=False,
-        )
     return _OwnedOpenRouterProvider(AsyncOpenAI(**kwargs))
 
 
@@ -175,19 +180,16 @@ def build_openai_model(
         base_url = base_url or os.getenv("OLLAMA_BASE_URL")
         secret = secret or os.getenv("OLLAMA_API_KEY") or "api-key-not-set"
         provider_class = _OwnedOllamaProvider
-    elif base_url and secret is None and not (os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI_ADMIN_KEY")):
-        secret = "unused"
-    else:
-        base_url = endpoint_for(spec, secret, OPENAI)
-    kwargs: dict[str, Any] = {"base_url": base_url, "api_key": secret, "max_retries": policy.max_retries}
+    elif base_url and secret is None:
+        secret = "unused"  # A keyless endpoint; the client still needs a value.
+    kwargs: dict[str, Any] = {
+        "base_url": base_url,
+        "api_key": secret,
+        "max_retries": policy.max_retries,
+        "http_client": _http_client(policy),
+    }
     if policy.timeout is not None:
         kwargs["timeout"] = policy.timeout
-    if policy.http_client is not None:
-        kwargs["http_client"] = httpx.AsyncClient(
-            transport=_PortTransport(cast(StreamingHttpClientPort, policy.http_client), policy.connect_timeout),
-            follow_redirects=False,
-            trust_env=False,
-        )
     provider = provider_class(AsyncOpenAI(**kwargs))
     model_class = OpenAIResponsesModel if class_name == "OpenAIResponsesModel" else OpenAIChatModel
     model_kwargs: dict[str, Any] = {"profile": profile} if profile is not None else {}

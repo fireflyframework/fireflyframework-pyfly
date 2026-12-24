@@ -157,27 +157,48 @@ legacy or native `settings`, pass `factory.settings_for(spec)` as `model_setting
 
 ### Which credential, and which endpoint
 
-A credential on the specification is the only one used, and it travels only to the
-specification's endpoint:
+**A credential travels only to an address that its own source chose.** There are two sources,
+the specification and the environment, and the factory never mixes them:
 
 | Specification | Credential sent | Endpoint |
 |---|---|---|
 | `credential` and `base_url` | The specification's | `base_url` |
-| `credential` alone | The specification's | The provider's own endpoint. `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, and `GOOGLE_GEMINI_BASE_URL` are not used, and a warning names the one that was set |
-| Neither | The provider's environment variable | The environment's endpoint, else the provider's own |
-| `base_url` alone, with an OpenAI-compatible provider | `OPENAI_API_KEY` when it is set | `base_url`. State a credential when that key does not belong to the endpoint |
+| `credential` alone | The specification's | The provider's own endpoint. `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, and `AWS_ENDPOINT_URL` are not used, and a warning names the one that was set |
+| Neither | The environment's | The environment's endpoint, else the provider's own |
+| `base_url` alone | None | `base_url`, for an endpoint without authentication |
 
-- On Bedrock, a key pair always signs the request; `AWS_BEARER_TOKEN_BEDROCK` applies only
-  when the specification has no credential. `base_url` becomes the client's endpoint URL. The
-  other AWS settings (`AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL`, profiles) keep their AWS meaning.
-- A provider that uses an OpenAI class and is not OpenAI, Azure, Ollama, or OpenRouter
-  (`deepseek`, `groq`, `xai`, a private gateway) needs `base_url` when it carries a credential.
-  Without one the build fails, because the OpenAI client would send that key to OpenAI.
-- Azure has no common endpoint: `AZURE_OPENAI_ENDPOINT` still applies when `base_url` is omitted.
+Anything else fails with `ModelBuildError` before a client exists:
 
-> **Upgrading.** Earlier releases let those variables redirect or replace an explicit credential.
-> An application that relied on it, for example a gateway configured with `ANTHROPIC_BASE_URL`
-> and a credential from a resolver, must set `base_url` on the specification.
+- **`base_url` alone, while the environment holds a key for that client** (`OPENAI_API_KEY`,
+  `OLLAMA_API_KEY`, `AZURE_OPENAI_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`). Say which credential
+  belongs to the address: `Credential.api_key(os.environ["OPENAI_API_KEY"])`, or any text for an
+  endpoint without authentication. Anthropic, Google, and Mistral always need the credential.
+- **`credential` alone, for a provider without an endpoint of its own**: Azure, Ollama,
+  `deepseek`, `groq`, a private gateway, or any vendor served by another provider's
+  `model_class`. Set `base_url`.
+- **An empty credential**, inline or from a resolver. It never means the environment's key.
+- **A credential or a `base_url` on `google-vertex`**, which authenticates with the machine's
+  own identity.
+- **A credential header in `ANTHROPIC_CUSTOM_HEADERS` or `OPENAI_CUSTOM_HEADERS`**
+  (`Authorization`, `x-api-key`, `api-key`, `Cookie`) beside a `credential` or a `base_url`.
+
+Some values are not credentials and keep their usual behavior:
+
+- On Bedrock, a role or key pair of the machine signs a request to `base_url`, such as a private
+  endpoint. Its secret does not travel. Region and profile settings keep their AWS meaning.
+- Other headers of those two variables, `OPENAI_ORG_ID`, and `OPENAI_PROJECT_ID` are sent with
+  every request, whatever its credential.
+- OpenRouter is the one exception to the rule: `base_url` on that provider receives
+  `OPENROUTER_API_KEY` when the specification has no credential. Do not let people you do not
+  trust edit those specifications.
+
+The clients never follow a redirect to another address.
+
+> **Upgrading.** Earlier releases let the environment redirect or replace an explicit credential,
+> and sent `OPENAI_API_KEY` to the `base_url` of any OpenAI-compatible specification. If a build
+> now fails, state both parts on the specification: `base_url` for a gateway or an Azure resource
+> that was configured with a variable, and `credential` for an endpoint that used the key of the
+> environment.
 
 A spec that cannot be followed — an unknown class, a reference with no resolver, a Bedrock
 credential of the wrong shape, invalid Azure configuration — raises `ModelBuildError` naming
