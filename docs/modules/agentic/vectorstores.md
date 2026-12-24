@@ -133,6 +133,9 @@ store = PineconeVectorStore(
 
 Install: `python -m pip install -e ".[agentic,agentic-vectorstores-pinecone]"`
 
+An explicit `api_key` goes to Pinecone's own address: `PINECONE_CONTROLLER_HOST` applies only
+to the key of the environment, and an empty key is refused.
+
 ### Qdrant
 
 ```python

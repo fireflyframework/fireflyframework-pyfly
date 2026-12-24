@@ -92,6 +92,25 @@ except EmbeddingError as exc:
 
 ## Providers
 
+### Which key, and which address
+
+A key travels only to an address that its own source chose, the caller or the environment.
+It is [the rule of the models](models.md#which-credential-and-which-endpoint), and a call that
+breaks it raises `CredentialAddressError` before a client exists:
+
+- **`api_key` alone** goes to the provider. `OPENAI_BASE_URL`, `CO_API_URL`, and
+  `GOOGLE_CLOUD_UNIVERSE_DOMAIN` are not used with it, and a warning names the one that was set.
+  Azure has no address of its own, so an `api_key` needs `azure_endpoint`.
+- **An address alone** (`base_url`, `azure_endpoint`) does not receive the key of the environment.
+  Pass its `api_key` too. An address that only repeats the variable, such as
+  `azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"]`, still uses the key of the environment.
+- **Neither**: the environment provides both.
+- **An empty `api_key`** is refused. Leave it out to use the environment.
+
+> **Upgrading.** Earlier releases sent an explicit key to the address of the environment, and the
+> key of the environment to an explicit address. If an embedder now fails to build, pass
+> `api_key` and `base_url` (or `azure_endpoint`) together.
+
 ### OpenAI
 
 ```python

@@ -45,8 +45,9 @@ from typing import Any, cast
 from pydantic_ai.models import Model
 from pydantic_ai.profiles import DEFAULT_PROFILE, ModelProfile, merge_profile
 
+from pyfly.agentic._credential_address import admitted_address
+from pyfly.agentic.exceptions import CredentialAddressError
 from pyfly.agentic.model_utils import detect_model_family
-from pyfly.agentic.models._endpoints import admitted_address
 from pyfly.agentic.models.claude import (
     bedrock_claude_profile,
     claude_capabilities,
@@ -629,6 +630,18 @@ DEFAULT_CLASS_BY_PROVIDER: Mapping[str, str] = {
 _POLICY_BUILDERS = {"AnthropicModel": _anthropic, "BedrockConverseModel": _bedrock}
 
 
+#: The SDK client behind each class, for the rule that decides where its credential may travel.
+_CLIENT_BY_CLASS: Mapping[str, str] = {
+    "AnthropicModel": "anthropic",
+    "OpenAIChatModel": "openai",
+    "OpenAIResponsesModel": "openai",
+    "OpenRouterModel": "openai",
+    "BedrockConverseModel": "bedrock",
+    "GoogleModel": "google",
+    "MistralModel": "mistral",
+}
+
+
 class ModelFactory:
     """Builds pydantic-ai models from :class:`ModelSpec` descriptions.
 
@@ -651,11 +664,8 @@ class ModelFactory:
 
     def build_with_secret(self, spec: ModelSpec, secret: str | None) -> Model:
         """Construct the model with an already-resolved secret (or ``None``)."""
-        if (secret is None and spec.credential.kind != "none") or (secret is not None and not secret.strip()):
-            raise ModelBuildError(
-                f"The credential of {spec.provider}:{spec.model} is empty. An empty credential never means the "
-                "environment's own; use Credential.none() for that."
-            )
+        if secret is None and spec.credential.kind != "none":
+            secret = ""  # The specification carries a credential, so nothing came back for it.
         if spec.provider == "openrouter" and secret is None and not os.getenv("OPENROUTER_API_KEY"):
             raise ModelBuildError("OpenRouter requires a credential or OPENROUTER_API_KEY")
         class_name = spec.model_class or DEFAULT_CLASS_BY_PROVIDER.get(spec.provider)
@@ -688,7 +698,17 @@ class ModelFactory:
         if policy is not None:
             self._require_policy_support(spec, class_name, policy)
         profile = profile_for(spec)
-        spec = replace(spec, base_url=admitted_address(spec, secret, class_name))
+        try:
+            address = admitted_address(
+                _CLIENT_BY_CLASS[class_name],
+                spec.provider,
+                secret=secret,
+                base_url=spec.base_url,
+                name=f"{spec.provider}:{spec.model}",
+            )
+        except CredentialAddressError as refusal:
+            raise ModelBuildError(str(refusal)) from None
+        spec = replace(spec, base_url=address)
         if spec.provider == "openrouter":
             secret = secret or os.environ["OPENROUTER_API_KEY"]
         if policy is None:

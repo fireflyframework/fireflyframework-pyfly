@@ -55,7 +55,10 @@ class TestGoogleEmbedder:
     @patch("pyfly.agentic.embeddings.providers.google.glm.GenerativeServiceClient")
     def test_constructs_instance_client_with_api_key(self, mock_client):
         embedder = GoogleEmbedder(api_key="test-key")
-        mock_client.assert_called_once_with(transport="rest", client_options={"api_key": "test-key"})
+        mock_client.assert_called_once_with(
+            transport="rest",
+            client_options={"api_key": "test-key", "api_endpoint": "generativelanguage.googleapis.com"},
+        )
         assert embedder._client is mock_client.return_value
 
 

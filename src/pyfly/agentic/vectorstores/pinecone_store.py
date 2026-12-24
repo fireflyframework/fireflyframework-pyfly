@@ -10,6 +10,7 @@ try:
 except ImportError:
     Pinecone = None  # type: ignore[assignment,misc]
 
+from pyfly.agentic._credential_address import admitted_address
 from pyfly.agentic.vectorstores.base import BaseVectorStore
 from pyfly.agentic.vectorstores.types import SearchFilter, SearchResult, VectorDocument
 
@@ -21,7 +22,8 @@ class PineconeVectorStore(BaseVectorStore):
 
     Parameters:
         index_name: Pinecone index name.
-        api_key: Pinecone API key. Falls back to ``PINECONE_API_KEY`` env var.
+        api_key: Pinecone API key; it goes to Pinecone. Falls back to ``PINECONE_API_KEY`` env var,
+            with the endpoint of ``PINECONE_CONTROLLER_HOST`` when it is set.
         embedder: Optional embedder for auto-embedding.
     """
 
@@ -37,7 +39,8 @@ class PineconeVectorStore(BaseVectorStore):
             raise ImportError(
                 "pinecone package is required for PineconeVectorStore. Install it with: pip install pinecone"
             )
-        self._pc = Pinecone(api_key=api_key)
+        host = admitted_address("pinecone", "pinecone", secret=api_key, base_url=None, name=type(self).__name__)
+        self._pc = Pinecone(api_key=api_key, host=host)
         self._index = self._pc.Index(index_name)
 
     async def _upsert(self, documents: list[VectorDocument], namespace: str) -> None:

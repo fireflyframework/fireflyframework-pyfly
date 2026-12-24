@@ -182,6 +182,10 @@ Anything else fails with `ModelBuildError` before a client exists:
 - **A credential header in `ANTHROPIC_CUSTOM_HEADERS` or `OPENAI_CUSTOM_HEADERS`**
   (`Authorization`, `x-api-key`, `api-key`, `Cookie`) beside a `credential` or a `base_url`.
 
+A `base_url` that only repeats the environment's address, such as
+`base_url=os.environ["AZURE_OPENAI_ENDPOINT"]`, still belongs to the environment and uses its key.
+[Embedders](embeddings.md#which-key-and-which-address) and vector stores follow the same rule.
+
 Some values are not credentials and keep their usual behavior:
 
 - On Bedrock, a role or key pair of the machine signs a request to `base_url`, such as a private

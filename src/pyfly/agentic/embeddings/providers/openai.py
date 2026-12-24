@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
+from pyfly.agentic._credential_address import admitted_address
 from pyfly.agentic.embeddings.base import BaseEmbedder
 from pyfly.agentic.exceptions import EmbeddingProviderError
 
@@ -21,9 +22,10 @@ class OpenAIEmbedder(BaseEmbedder):
     Parameters:
         model: OpenAI model name. Defaults to ``"text-embedding-3-small"``.
         dimensions: Output dimensions (supported by text-embedding-3-*).
-        api_key: OpenAI API key. Falls back to ``OPENAI_API_KEY`` env var.
-        base_url: Explicit OpenAI-compatible API endpoint; forwarded to the SDK.
-            When omitted, the SDK retains its normal environment/default behavior.
+        api_key: OpenAI API key. Falls back to ``OPENAI_API_KEY`` env var, with the
+            endpoint of the environment. An explicit key goes to ``base_url`` or to OpenAI.
+        base_url: Explicit OpenAI-compatible API endpoint. It needs its own ``api_key``:
+            the key of the environment is not sent to it.
     """
 
     def __init__(
@@ -36,7 +38,10 @@ class OpenAIEmbedder(BaseEmbedder):
         **kwargs: Any,
     ) -> None:
         super().__init__(model=model, dimensions=dimensions, **kwargs)
-        self._client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+        base_url = admitted_address("openai", "openai", secret=api_key, base_url=base_url, name=type(self).__name__)
+        self._client = AsyncOpenAI(
+            api_key=api_key, base_url=base_url, http_client=DefaultAsyncHttpxClient(follow_redirects=False)
+        )
 
     async def _embed_batch(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
         """Embed a single batch of texts via the OpenAI API."""
