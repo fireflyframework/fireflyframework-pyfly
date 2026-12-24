@@ -34,6 +34,7 @@ If a ``metrics`` recorder is injected, the following counters are incremented:
 
 * ``pyfly_notifications_sent_total`` (labels: ``channel``, ``provider``) — on SENT.
 * ``pyfly_notifications_failed_total`` (labels: ``channel``, ``provider``) — on FAILED.
+* ``pyfly_notifications_unknown_total`` (labels: ``channel``, ``provider``) — on UNKNOWN.
 * ``pyfly_notifications_suppressed_total`` (labels: ``channel``) — on SUPPRESSED.
 
 Counters are created once in ``__init__`` to avoid repeated registry lookups.
@@ -41,6 +42,7 @@ Counters are created once in ``__init__`` to avoid repeated registry lookups.
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any, cast
 
 from pyfly.notifications.models import (
@@ -52,26 +54,56 @@ from pyfly.notifications.models import (
 )
 from pyfly.notifications.ports import (
     EmailProvider,
+    NotSentError,
     PushProvider,
     SmsProvider,
 )
 
 
 async def _send_safely(provider: Any, message: Any) -> NotificationResult:
-    """Delegate to the provider, converting an exception into a FAILED result.
+    """Delegate to the provider, converting an exception into a result.
 
-    Provider exceptions become a structured FAILED NotificationResult rather
-    than propagating to the caller (audit #36), matching the Java contract.
+    Provider exceptions become a structured NotificationResult rather than
+    propagating to the caller (audit #36), matching the Java contract: FAILED
+    when the provider says that nothing was sent (``NotSentError``), UNKNOWN
+    otherwise. The message may have gone out before the error, and a caller
+    that sends a FAILED one again would send it twice.
     """
     try:
         return cast(NotificationResult, await provider.send(message))
+    except NotSentError:
+        status, error = EmailStatus.FAILED, "NOTIFICATION_NOT_SENT"
     except Exception:  # noqa: BLE001
-        return NotificationResult(
-            id=message.id,
-            provider=getattr(provider, "name", "unknown"),
-            status=EmailStatus.UNKNOWN if isinstance(message, EmailMessage) else EmailStatus.FAILED,
-            error="EMAIL_SEND_OUTCOME_UNKNOWN" if isinstance(message, EmailMessage) else "NOTIFICATION_PROVIDER_ERROR",
+        kind = "EMAIL" if isinstance(message, EmailMessage) else "SMS" if isinstance(message, SmsMessage) else "PUSH"
+        status, error = EmailStatus.UNKNOWN, f"{kind}_SEND_OUTCOME_UNKNOWN"
+    return NotificationResult(id=message.id, provider=getattr(provider, "name", "unknown"), status=status, error=error)
+
+
+class _Outcomes:
+    """The counters of one channel's results (none without a *metrics* recorder)."""
+
+    def __init__(self, channel: str, metrics: Any | None) -> None:
+        self._channel = channel
+        self._by_status: dict[EmailStatus, Any] = {}
+        self.suppressed: Any = None
+        if metrics is None:
+            return
+        for status, name, description in (
+            (EmailStatus.SENT, "sent", "Notification sends that succeeded"),
+            (EmailStatus.FAILED, "failed", "Notification sends that failed"),
+            (EmailStatus.UNKNOWN, "unknown", "Notification sends whose outcome is unknown"),
+        ):
+            self._by_status[status] = metrics.counter(
+                f"pyfly_notifications_{name}_total", description, labels=["channel", "provider"]
+            )
+        self.suppressed = metrics.counter(
+            "pyfly_notifications_suppressed_total", "Notification sends suppressed by opt-out", labels=["channel"]
         )
+
+    def count(self, result: NotificationResult) -> None:
+        counter = self._by_status.get(result.status)
+        if counter is not None:
+            counter.labels(channel=self._channel, provider=result.provider).inc()
 
 
 async def _filter_opted_in(preference_service: Any, suppressed: Any, addresses: list[str], channel: str) -> list[str]:
@@ -103,27 +135,7 @@ class DefaultEmailService:
         self._template_engine = template_engine
         self._preference_service = preference_service
 
-        # Create metric handles once; they are no-ops when metrics is None.
-        if metrics is not None:
-            self._sent = metrics.counter(
-                "pyfly_notifications_sent_total",
-                "Notification sends that succeeded",
-                labels=["channel", "provider"],
-            )
-            self._failed = metrics.counter(
-                "pyfly_notifications_failed_total",
-                "Notification sends that failed",
-                labels=["channel", "provider"],
-            )
-            self._suppressed = metrics.counter(
-                "pyfly_notifications_suppressed_total",
-                "Notification sends suppressed by opt-out",
-                labels=["channel"],
-            )
-        else:
-            self._sent = None
-            self._failed = None
-            self._suppressed = None
+        self._outcomes = _Outcomes("email", metrics)
 
     async def send(self, message: EmailMessage) -> NotificationResult:
         try:
@@ -137,14 +149,9 @@ class DefaultEmailService:
             )
         if result is None:
             result = await _send_safely(self._provider, message)
-        try:
-            if result.status == EmailStatus.SENT and self._sent is not None:
-                self._sent.labels(channel="email", provider=result.provider).inc()
-            elif result.status == EmailStatus.FAILED and self._failed is not None:
-                self._failed.labels(channel="email", provider=result.provider).inc()
-        except Exception:
-            # Diagnostic failure cannot change known provider acceptance into a retryable failure.
-            pass
+        # Diagnostic failure cannot change known provider acceptance into a retryable failure.
+        with contextlib.suppress(Exception):
+            self._outcomes.count(result)
         return result
 
     async def _prepare(self, message: EmailMessage) -> NotificationResult | None:
@@ -153,9 +160,15 @@ class DefaultEmailService:
         # ------------------------------------------------------------------
         if self._preference_service is not None:
             had_recipients = bool(message.to or message.cc or message.bcc)
-            message.to = await _filter_opted_in(self._preference_service, self._suppressed, message.to, "email")
-            message.cc = await _filter_opted_in(self._preference_service, self._suppressed, message.cc, "email")
-            message.bcc = await _filter_opted_in(self._preference_service, self._suppressed, message.bcc, "email")
+            message.to = await _filter_opted_in(
+                self._preference_service, self._outcomes.suppressed, message.to, "email"
+            )
+            message.cc = await _filter_opted_in(
+                self._preference_service, self._outcomes.suppressed, message.cc, "email"
+            )
+            message.bcc = await _filter_opted_in(
+                self._preference_service, self._outcomes.suppressed, message.bcc, "email"
+            )
             if had_recipients and not (message.to or message.cc or message.bcc):
                 # Every recipient opted out — suppress the whole send.
                 return NotificationResult(
@@ -188,33 +201,14 @@ class DefaultSmsService:
         self._provider = provider
         self._preference_service = preference_service
 
-        if metrics is not None:
-            self._sent = metrics.counter(
-                "pyfly_notifications_sent_total",
-                "Notification sends that succeeded",
-                labels=["channel", "provider"],
-            )
-            self._failed = metrics.counter(
-                "pyfly_notifications_failed_total",
-                "Notification sends that failed",
-                labels=["channel", "provider"],
-            )
-            self._suppressed = metrics.counter(
-                "pyfly_notifications_suppressed_total",
-                "Notification sends suppressed by opt-out",
-                labels=["channel"],
-            )
-        else:
-            self._sent = None
-            self._failed = None
-            self._suppressed = None
+        self._outcomes = _Outcomes("sms", metrics)
 
     async def send(self, message: SmsMessage) -> NotificationResult:
         if self._preference_service is not None and message.to:
             opted_in = await self._preference_service.is_opted_in(message.to, "sms")
             if not opted_in:
-                if self._suppressed is not None:
-                    self._suppressed.labels(channel="sms").inc()
+                if self._outcomes.suppressed is not None:
+                    self._outcomes.suppressed.labels(channel="sms").inc()
                 return NotificationResult(
                     id=message.id,
                     provider=getattr(self._provider, "name", "unknown"),
@@ -223,11 +217,7 @@ class DefaultSmsService:
 
         result = await _send_safely(self._provider, message)
 
-        if result.status == EmailStatus.SENT and self._sent is not None:
-            self._sent.labels(channel="sms", provider=result.provider).inc()
-        elif result.status == EmailStatus.FAILED and self._failed is not None:
-            self._failed.labels(channel="sms", provider=result.provider).inc()
-
+        self._outcomes.count(result)
         return result
 
 
@@ -242,32 +232,13 @@ class DefaultPushService:
         self._provider = provider
         self._preference_service = preference_service
 
-        if metrics is not None:
-            self._sent = metrics.counter(
-                "pyfly_notifications_sent_total",
-                "Notification sends that succeeded",
-                labels=["channel", "provider"],
-            )
-            self._failed = metrics.counter(
-                "pyfly_notifications_failed_total",
-                "Notification sends that failed",
-                labels=["channel", "provider"],
-            )
-            self._suppressed = metrics.counter(
-                "pyfly_notifications_suppressed_total",
-                "Notification sends suppressed by opt-out",
-                labels=["channel"],
-            )
-        else:
-            self._sent = None
-            self._failed = None
-            self._suppressed = None
+        self._outcomes = _Outcomes("push", metrics)
 
     async def send(self, message: PushMessage) -> NotificationResult:
         # Per-token opt-out filtering (every device token, not just the first).
         if self._preference_service is not None and message.device_tokens:
             message.device_tokens = await _filter_opted_in(
-                self._preference_service, self._suppressed, message.device_tokens, "push"
+                self._preference_service, self._outcomes.suppressed, message.device_tokens, "push"
             )
             if not message.device_tokens:
                 return NotificationResult(
@@ -278,9 +249,5 @@ class DefaultPushService:
 
         result = await _send_safely(self._provider, message)
 
-        if result.status == EmailStatus.SENT and self._sent is not None:
-            self._sent.labels(channel="push", provider=result.provider).inc()
-        elif result.status == EmailStatus.FAILED and self._failed is not None:
-            self._failed.labels(channel="push", provider=result.provider).inc()
-
+        self._outcomes.count(result)
         return result

@@ -14,6 +14,11 @@ from pyfly.notifications.models import (
 )
 
 
+class NotSentError(Exception):
+    """A provider raises this when it knows that nothing was sent, so the message may be sent again. Any other error
+    a provider raises leaves the outcome unknown."""
+
+
 @runtime_checkable
 class EmailProvider(Protocol):
     name: str

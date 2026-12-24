@@ -8,6 +8,7 @@ from typing import Any
 
 from pyfly.client.pooled import PooledHttpClient
 from pyfly.notifications.models import EmailStatus, NotificationResult, PushMessage
+from pyfly.notifications.providers._http import outcome_of, was_not_sent
 
 
 class FirebasePushProvider:
@@ -39,33 +40,42 @@ class FirebasePushProvider:
         async with await self._client() as client:
             sent_ids: list[str] = []
             errors: list[str] = []
+            unanswered = refused_late = False
             for token in message.device_tokens:
-                resp = await client.post(
-                    f"https://fcm.googleapis.com/v1/projects/{self._project_id}/messages:send",
-                    json={
-                        "message": {
-                            "token": token,
-                            "notification": {"title": message.title, "body": message.body},
-                            "data": {k: str(v) for k, v in message.data.items()},
-                        }
-                    },
-                    headers={"Authorization": f"Bearer {self._access_token}"},
-                )
-                if 200 <= resp.status_code < 300:
-                    sent_ids.append(resp.json().get("name", ""))
-                else:
+                try:
+                    resp = await self._post(client, message, token)
+                    if 200 <= resp.status_code < 300:
+                        sent_ids.append(resp.json().get("name", ""))
+                        continue
                     errors.append(f"{token}: http {resp.status_code}")
-            if sent_ids and not errors:
-                return NotificationResult(
-                    id=message.id, provider=self.name, status=EmailStatus.SENT, provider_id=";".join(sent_ids)
-                )
+                    refused_late = refused_late or outcome_of(resp.status_code) is EmailStatus.UNKNOWN
+                except Exception as error:  # noqa: BLE001 — one device's failure leaves the others' results
+                    errors.append(f"{token}: {type(error).__name__}")
+                    unanswered = unanswered or not was_not_sent(error)
+            if unanswered or (refused_late and not sent_ids):
+                status = EmailStatus.UNKNOWN
+            else:
+                status = EmailStatus.SENT if sent_ids else EmailStatus.FAILED
             return NotificationResult(
                 id=message.id,
                 provider=self.name,
-                status=EmailStatus.FAILED if not sent_ids else EmailStatus.SENT,
+                status=status,
                 error="; ".join(errors) or None,
                 provider_id=";".join(sent_ids) or None,
             )
+
+    async def _post(self, client: Any, message: PushMessage, token: str) -> Any:
+        return await client.post(
+            f"https://fcm.googleapis.com/v1/projects/{self._project_id}/messages:send",
+            json={
+                "message": {
+                    "token": token,
+                    "notification": {"title": message.title, "body": message.body},
+                    "data": {k: str(v) for k, v in message.data.items()},
+                }
+            },
+            headers={"Authorization": f"Bearer {self._access_token}"},
+        )
 
     async def start(self) -> None:
         """No-op — the pooled HTTP client is created lazily on first use."""

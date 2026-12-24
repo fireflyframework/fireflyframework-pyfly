@@ -178,6 +178,7 @@ injected into each service.  The following counters are emitted:
 |---------|--------|----------------|
 | `pyfly_notifications_sent_total` | `channel`, `provider` | `SENT` result |
 | `pyfly_notifications_failed_total` | `channel`, `provider` | `FAILED` result |
+| `pyfly_notifications_unknown_total` | `channel`, `provider` | `UNKNOWN` result |
 | `pyfly_notifications_suppressed_total` | `channel` | `SUPPRESSED` result (once per pruned recipient) |
 
 `channel` is `"email"`, `"sms"`, or `"push"`.  `provider` is the value
@@ -219,6 +220,21 @@ A custom `EmailProvider` bean overrides native provider selection. Absent select
 `SENT` means the provider accepted the send operation. SMTP/API acceptance does not prove mailbox delivery. A possible DATA write, lost response, partial recipient acceptance, unclassified provider exception or Azure polling timeout yields `UNKNOWN`. Do not automatically replay such a message. Native `error` values are bounded safe codes such as `SMTP_TLS_FAILED`, `EMAIL_HTTP_429` and `EMAIL_SEND_OUTCOME_UNKNOWN`; private response bodies and exception messages are not returned. Message payloads, headers and attachment contents are excluded from default representations. Diagnostic counter failures cannot turn known acceptance into a retryable failure.
 
 Keep one immutable message ID and payload for an operation. Native transports add a stable RFC Message-ID when no explicit valid one was supplied. Its presence is correlation, not deduplication or an exactly-once guarantee. Persist application outbox admission with the business mutation, dispatch outside its transaction, and reconcile uncertain attempts rather than silently replacing their IDs.
+
+## SMS and push outcomes
+
+SMS and push results follow the same rule as email. `FAILED` means that nothing was sent, so the message may be sent
+again. `UNKNOWN` means that it may have gone out: the connection was cut or timed out after the request, the provider
+answered with a 5xx, or its answer could not be read. Do not send an `UNKNOWN` message again without checking with the
+provider. A push to several devices is `SENT` when one device got it and the provider answered for the rest, with the
+devices that failed in `error`, and `UNKNOWN` when a request had no answer.
+
+A provider of your own raises `pyfly.notifications.NotSentError` when it knows that nothing was sent. Any other
+exception gives `UNKNOWN`, with the error code `SMS_SEND_OUTCOME_UNKNOWN` or `PUSH_SEND_OUTCOME_UNKNOWN`.
+
+**Upgrading to 26.12.01.** Those cases used to be `FAILED` with `NOTIFICATION_PROVIDER_ERROR`, and counted in
+`pyfly_notifications_failed_total`. If you send `FAILED` messages again, that is still right; look at `UNKNOWN` ones,
+and at `pyfly_notifications_unknown_total`, on their own.
 
 ## Inline images
 
