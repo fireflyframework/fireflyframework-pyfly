@@ -192,12 +192,26 @@ async def render_html_error(
     return HTMLResponse(body, status_code=status, headers=response_headers)
 
 
+def install_problem_documents(app: Any) -> None:
+    """Answer an unknown route or method with a problem document too, when the application's errors are ones:
+    otherwise the framework underneath answers those itself, in a format of its own."""
+    if getattr(app.state, "pyfly_problem_details", False):
+        app.add_exception_handler(HTTPException, http_exception_handler)
+
+
 async def http_exception_handler(request: Request, exc: HTTPException) -> Response:
     rendered = await render_html_error(
         request, exc.status_code, str(exc.detail), headers=dict(exc.headers or {}), exception=exc
     )
     if rendered is not None:
         return rendered
+    if getattr(request.app.state, "pyfly_problem_details", False):
+        from pyfly.web.adapters.starlette.errors import error_response
+
+        code = HTTPStatus(exc.status_code).name if exc.status_code in HTTPStatus._value2member_map_ else "HTTP_ERROR"
+        problem = error_response(request, exc.status_code, str(exc.detail), code=code)
+        problem.headers.update(exc.headers or {})
+        return problem
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
 
 

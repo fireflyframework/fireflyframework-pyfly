@@ -631,9 +631,11 @@ def create_app(
 
     # JSON serializer + HttpMessageConverter chain + RFC 7807 flag — shared with the
     # FastAPI adapter via install_serialization_state so the two cannot drift.
+    from pyfly.web.adapters.starlette.html_errors import install_problem_documents
     from pyfly.web.message_converters import install_serialization_state
 
     install_serialization_state(app, context)
+    install_problem_documents(app)
 
     from pyfly.web.adapters.starlette.webapp_wiring import install_webapp
 

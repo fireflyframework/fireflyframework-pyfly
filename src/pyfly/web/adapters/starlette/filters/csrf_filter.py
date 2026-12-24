@@ -49,6 +49,16 @@ from pyfly.web.filters import OncePerRequestFilter
 from pyfly.web.ports.filter import CallNext
 
 
+def _refusal(request: Any, message: str, *, code: str) -> JSONResponse:
+    """The 403 of a failed check: a problem document when the application answers its errors with them."""
+    app = getattr(request, "scope", {}).get("app")
+    if getattr(getattr(app, "state", None), "pyfly_problem_details", False):
+        from pyfly.web.adapters.starlette.errors import error_response
+
+        return error_response(request, 403, message, code=code)
+    return JSONResponse({"error": message}, status_code=403)
+
+
 def _set_csrf_cookie(response: Any, token: str, *, secure: bool = True) -> None:
     """Set the CSRF cookie on *response*."""
     response.set_cookie(
@@ -138,10 +148,10 @@ class CsrfFilter(OncePerRequestFilter):
                 header_token = candidates[0]
 
         if not cookie_token or not header_token:
-            return JSONResponse({"error": "CSRF token missing"}, status_code=403)
+            return _refusal(request, "CSRF token missing", code="CSRF_TOKEN_MISSING")
 
         if not validate_csrf_token(cookie_token, header_token):
-            return JSONResponse({"error": "CSRF token invalid"}, status_code=403)
+            return _refusal(request, "CSRF token invalid", code="CSRF_TOKEN_INVALID")
 
         # Preserve open forms; rotate only when authentication changes the session.
         response = await call_next(request)

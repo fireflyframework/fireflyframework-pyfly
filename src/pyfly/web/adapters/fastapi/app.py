@@ -415,9 +415,11 @@ def create_app(
     # JSON serializer + HttpMessageConverter chain + RFC 7807 flag — same wiring as the
     # Starlette adapter (previously missing here, so content negotiation / global JSON
     # config / problem+json silently did not apply on the FastAPI adapter).
+    from pyfly.web.adapters.starlette.html_errors import install_problem_documents
     from pyfly.web.message_converters import install_serialization_state
 
     install_serialization_state(app, context)
+    install_problem_documents(app)
 
     # Collect route metadata (used for OpenAPI generation and startup logging)
     route_metadata = registrar.collect_route_metadata(context) if context is not None else []

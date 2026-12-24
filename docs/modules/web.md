@@ -1057,6 +1057,10 @@ With it enabled, a `ResourceNotFoundException("widget not found", code="WIDGET_N
 
 The response uses the `application/problem+json` media type. `type`, `title`, `status`, `detail`, and `instance` are the standard RFC 7807 members (`title` is the HTTP reason phrase for the status; `instance` is the request path). `code`, `transactionId`, `timestamp`, and an optional `context` are pyfly extension members. The same exception-to-status mapping described under [Exception-to-Status Mapping](#exception-to-status-mapping) applies in both modes.
 
+In this mode an unknown route, a method a route does not allow and a refused CSRF check are problem documents too, with
+the codes `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `CSRF_TOKEN_MISSING` and `CSRF_TOKEN_INVALID`. Without it they keep the
+format they had: the framework's own for the first two, and `{"error": "..."}` for the third.
+
 Source files:
 - `src/pyfly/web/adapters/starlette/errors.py` -- `global_exception_handler`, problem+json emission
 - `src/pyfly/web/adapters/starlette/app.py` -- reads `pyfly.web.problem-details.enabled` onto `app.state.pyfly_problem_details`
