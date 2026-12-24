@@ -106,7 +106,7 @@ dead-letter table otherwise).
 import logging
 from typing import Any
 
-from pyfly.config.auto import AutoConfiguration, unknown_provider
+from pyfly.config.auto import AutoConfiguration, chosen_name, unknown_provider
 from pyfly.container.bean import bean
 from pyfly.container.container import Container
 from pyfly.context.conditions import (
@@ -526,7 +526,8 @@ class EdaAutoConfiguration:
         serializers read both shapes); Avro/Protobuf remain opt-in stubs ('bring
         your own' schema), but the selection is now reachable.
         """
-        fmt = str(config.get("pyfly.eda.serialization-format", "json")).lower()
+        known = ("json", "firefly-json", "avro", "protobuf")
+        fmt = chosen_name(config, "pyfly.eda.serialization-format", *known, aliases={"proto": "protobuf"})
         if fmt == "firefly-json":
             from pyfly.eda.serializers import FireflyJsonEventSerializer
 
@@ -535,7 +536,7 @@ class EdaAutoConfiguration:
             from pyfly.eda.serializers import AvroEventSerializer
 
             return AvroEventSerializer()
-        if fmt in ("protobuf", "proto"):
+        if fmt == "protobuf":
             from pyfly.eda.serializers import ProtobufEventSerializer
 
             return ProtobufEventSerializer()

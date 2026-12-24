@@ -178,4 +178,6 @@ class GranianServerAdapter:
         from granian.constants import HTTPModes
 
         mapping = {"auto": HTTPModes.auto, "1": HTTPModes.http1, "2": HTTPModes.http2}
-        return mapping.get(http, HTTPModes.auto)
+        if http not in mapping:
+            raise ValueError(f"Unknown pyfly.server.http {http!r}; choose auto, 1 or 2.")
+        return mapping[http]

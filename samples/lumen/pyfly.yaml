@@ -3,7 +3,7 @@ pyfly:
     name: lumen
     version: 1.0.0
   banner:
-    mode: console
+    mode: TEXT
   server:
     # App on 8080; actuator + admin default to the management port 9090.
     port: 8080

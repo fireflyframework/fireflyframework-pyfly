@@ -17,15 +17,19 @@ to work."""
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from pyfly.actuator.wiring import _health_show
 from pyfly.config.auto import AutoConfiguration
+from pyfly.config.properties.logging import LoggingProperties
+from pyfly.config.properties.server import ServerProperties
 from pyfly.container.container import Container
 from pyfly.context import ApplicationContext
-from pyfly.core import Config
+from pyfly.core import Config, PyFlyApplication, pyfly_application
 from pyfly.ecm.adapters.local_filesystem import LocalFilesystemStorageAdapter
 from pyfly.ecm.adapters.noop_esignature import NoOpESignatureAdapter
 from pyfly.ecm.auto_configuration import EcmAutoConfiguration
@@ -34,22 +38,27 @@ from pyfly.eda.auto_configuration import EdaAutoConfiguration
 from pyfly.idp.adapters.internal_db import InternalDbIdpAdapter
 from pyfly.idp.auto_configuration import IdpAutoConfiguration
 from pyfly.idp.port import IdpAdapter
+from pyfly.logging.names import warn_of_unknown_names
 from pyfly.messaging.auto_configuration import MessagingAutoConfiguration
 from pyfly.notifications import DummyPushProvider, DummySmsProvider, PushProvider, SmsProvider
 from pyfly.notifications.auto_configuration import NotificationsAutoConfiguration
+from pyfly.rule_engine.auto_configuration import RuleEngineAutoConfiguration
+from pyfly.rule_engine.evaluator import RuleEvaluator
 from pyfly.scheduling.auto_configuration import SchedulingAutoConfiguration
 from pyfly.scheduling.lock import DistributedLock, InProcessDistributedLock
 from pyfly.security.auto_configuration import OAuth2AuthorizationServerAutoConfiguration
+from pyfly.security.oauth2.client import InMemoryClientRegistrationRepository
 from pyfly.transactional.auto_configuration import (
     ExecutionPersistenceProvider,
     InMemoryPersistenceProvider,
     TransactionalEngineAutoConfiguration,
 )
+from pyfly.web.adapters.starlette import create_app
 from pyfly.webhooks.auto_configuration import WebhooksAutoConfiguration
 from pyfly.webhooks.event_listener import InMemoryWebhookEventStore, WebhookEventStore
 
 
-def _config(key: str, value: str | None, **also: str) -> Config:
+def _config(key: str, value: Any, **also: str) -> Config:
     tree: dict[str, Any] = {}
     for path, setting in {key: value, **also}.items():
         if setting is None:
@@ -85,11 +94,97 @@ SELECTIONS = {
 }
 
 
-@pytest.mark.parametrize("key", SELECTIONS)
-def test_an_unknown_provider_is_refused_with_its_key_and_the_known_ones(key: str) -> None:
-    with pytest.raises(ValueError, match="mistyped") as refused:
-        SELECTIONS[key](_config(key, "mistyped"))
-    assert key in str(refused.value)
+REFUSED = {
+    "pyfly.ecm.storage.provider": {"pyfly.ecm.enabled": "true"},
+    "pyfly.ecm.esignature.provider": {"pyfly.ecm.enabled": "true"},
+    "pyfly.notifications.sms.provider": {"pyfly.notifications.enabled": "true"},
+    "pyfly.notifications.push.provider": {"pyfly.notifications.enabled": "true"},
+    "pyfly.notifications.template.engine": {"pyfly.notifications.enabled": "true"},
+    "pyfly.notifications.preference.store": {"pyfly.notifications.enabled": "true"},
+    "pyfly.idp.provider": {"pyfly.idp.enabled": "true"},
+    "pyfly.eda.provider": {},
+    "pyfly.eda.serialization-format": {"pyfly.eda.provider": "kafka"},
+    "pyfly.messaging.provider": {},
+    "pyfly.transactional.persistence.provider": {"pyfly.transactional.enabled": "true"},
+    "pyfly.webhooks.idempotency.provider": {"pyfly.webhooks.enabled": "true"},
+    "pyfly.scheduling.lock.provider": {},
+    "pyfly.scheduling.executor.type": {},
+    "pyfly.config-server.backend.type": {"pyfly.config-server.enabled": "true"},
+    "pyfly.rule-engine.mode": {"pyfly.rule-engine.enabled": "true"},
+    "pyfly.session.store": {"pyfly.session.enabled": "true"},
+    "pyfly.session.concurrency.strategy": {
+        "pyfly.session.enabled": "true",
+        "pyfly.session.concurrency.enabled": "true",
+    },
+    "pyfly.cache.provider": {"pyfly.cache.enabled": "true"},
+    "pyfly.observability.tracing.exporter": {"pyfly.observability.tracing.register-global": "false"},
+    TOKEN_STORE: {
+        "pyfly.security.enabled": "true",
+        "pyfly.security.oauth2.authorization-server.enabled": "true",
+        "pyfly.security.oauth2.authorization-server.secret": "s" * 40,
+    },
+    "pyfly.web.json.property-naming-strategy": {},
+    "pyfly.management.endpoint.health.show-details": {"pyfly.actuator.enabled": "true"},
+}
+
+
+@pytest.mark.parametrize("key", REFUSED)
+async def test_a_name_nobody_knows_stops_the_start_of_the_application(key: str) -> None:
+    context = ApplicationContext(_config(key, "mistyped", **REFUSED[key]))
+    clients = InMemoryClientRegistrationRepository()  # an authorization server needs the application's
+    context.container.register_instance(InMemoryClientRegistrationRepository, clients)
+    try:
+        with pytest.raises(Exception, match=re.escape(key)):
+            await context.start()
+            create_app(context=context)
+    finally:
+        await context.stop()
+
+
+@pytest.mark.parametrize(
+    ("key", "name", "chosen"),
+    [
+        ("pyfly.rule-engine.mode", "FIRST_MATCH", "first-match"),
+        ("pyfly.management.endpoint.health.show-details", False, "never"),
+        ("pyfly.management.endpoint.health.show-details", "Never", "never"),
+    ],
+)
+def test_the_case_of_a_name_and_what_yaml_makes_of_it_do_not_matter(key: str, name: Any, chosen: str) -> None:
+    config = _config(key, name)
+    if key == "pyfly.rule-engine.mode":
+        mode = RuleEngineAutoConfiguration().rule_set_evaluator(RuleEvaluator(), config)._mode  # noqa: SLF001
+        assert mode.value.replace("_", "-").lower() == chosen
+    else:
+        assert _health_show(config, "show-details") is False
+
+
+def test_an_unknown_redaction_mask_is_refused_before_anything_is_logged(tmp_path: Path) -> None:
+    @pyfly_application(name="masked", scan_packages=[])
+    class App: ...
+
+    settings = tmp_path / "pyfly.yaml"
+    settings.write_text("pyfly:\n  banner: {mode: 'OFF'}\n  logging: {redaction: {mask: hashed}}\n")
+    with pytest.raises(ValueError, match="pyfly.logging.redaction.mask"):
+        PyFlyApplication(App, config_path=settings)
+
+
+def test_an_unknown_http_version_is_refused() -> None:
+    pytest.importorskip("granian")
+    from pyfly.server.adapters.granian.adapter import GranianServerAdapter
+
+    server = GranianServerAdapter()
+    with pytest.raises(ValueError, match="pyfly.server.http"):
+        server.serve("app:app", ServerProperties(http="3"))
+
+
+def test_a_logging_name_nobody_knows_is_told_and_the_application_goes_on(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    props = LoggingProperties(format="text", level={"root": "VERBOSE", "app": "DEBUG"})
+    with caplog.at_level(logging.WARNING):
+        warn_of_unknown_names(props)
+    assert "pyfly.logging.format 'text'" in caplog.text and "pyfly.logging.level.root 'VERBOSE'" in caplog.text
+    assert "DEBUG" not in caplog.text
 
 
 @pytest.mark.parametrize(

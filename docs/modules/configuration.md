@@ -702,7 +702,13 @@ Several modules choose an adapter by name: `pyfly.eda.provider`, `pyfly.messagin
 `pyfly.notifications.<channel>.provider`, `pyfly.transactional.persistence.provider`,
 `pyfly.webhooks.idempotency.provider`, `pyfly.security.oauth2.token-store.provider` and
 `pyfly.scheduling.lock.provider`. A name a module does not know stops the start with a `ValueError` that gives the
-key and the names it knows. A bean of your own for the port (`SmsProvider`,
+key and the names it knows. The same holds for the other keys that choose among a few names:
+`pyfly.notifications.template.engine`, `pyfly.notifications.preference.store`, `pyfly.scheduling.executor.type`,
+`pyfly.config-server.backend.type`, `pyfly.rule-engine.mode`, `pyfly.session.concurrency.strategy`,
+`pyfly.eda.serialization-format`, `pyfly.observability.tracing.exporter`, `pyfly.web.json.property-naming-strategy`,
+`pyfly.management.endpoint.health.show-details` and `show-components`, `pyfly.logging.redaction.mask` and
+`pyfly.server.http`. Only the ones that change how things look, `pyfly.banner.mode`, `pyfly.logging.format` and
+`pyfly.logging.level.*`, fall back to their default, with a warning. A bean of your own for the port (`SmsProvider`,
 `ESignatureAdapter`, `IdpAdapter`, `DistributedLock`…) replaces the module's adapter, and then the name is yours to
 choose.
 
@@ -715,7 +721,9 @@ provider, or `noop` for the stand-in.
 `pyfly.ecm.*.provider`, `pyfly.notifications.sms.provider`, `pyfly.notifications.push.provider`,
 `pyfly.transactional.persistence.provider`, `pyfly.webhooks.idempotency.provider`,
 `pyfly.security.oauth2.token-store.provider` or `pyfly.scheduling.lock.provider` used to give the in-memory adapter or
-the stand-in without a word, so an envelope could be marked as signed with nobody asked to sign it. An application with such a name no longer starts: correct it,
+the stand-in without a word, so an envelope could be marked as signed with nobody asked to sign it. The other keys
+above took their default: a mistyped `reject-new` closed the oldest session instead of refusing the new one. An
+application with such a name no longer starts: correct it,
 or register your adapter as a bean of the port.
 
 ## Remote Config Import (Config Server)

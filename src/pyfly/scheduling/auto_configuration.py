@@ -23,7 +23,7 @@ try:
 except ImportError:
     TaskScheduler = object  # type: ignore[misc,assignment]
 
-from pyfly.config.auto import AutoConfiguration, unknown_provider
+from pyfly.config.auto import AutoConfiguration, chosen_name, unknown_provider
 from pyfly.container.bean import bean
 from pyfly.container.container import Container
 from pyfly.container.exceptions import NoSuchBeanError, NoUniqueBeanError
@@ -119,7 +119,7 @@ class SchedulingAutoConfiguration:
         # Executor backend: pyfly.scheduling.executor.type = 'asyncio' (default, in-loop tasks)
         # or 'thread' (offload blocking jobs to a pool of pyfly.scheduling.executor.max-workers).
         executor: TaskExecutorPort | None = None
-        if str(config.get("pyfly.scheduling.executor.type", "asyncio")).lower() == "thread":
+        if chosen_name(config, "pyfly.scheduling.executor.type", "asyncio", "thread") == "thread":
             from pyfly.scheduling.adapters.thread_executor import ThreadPoolTaskExecutor
 
             executor = ThreadPoolTaskExecutor(max_workers=int(config.get("pyfly.scheduling.executor.max-workers", 4)))
