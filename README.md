@@ -851,6 +851,8 @@ See **[`samples/lumen/`](samples/lumen/README.md)** for an end-to-end DDD micros
 
 > **Note:** PyFly is distributed exclusively via [GitHub Releases](https://github.com/fireflyframework/fireflyframework-pyfly/releases). It is **not** published to PyPI.
 
+**Upgrading to v26.12.01:** two changes can stop the start of an existing application, and six change what it does. Read [Upgrading](docs/upgrading.md#to-261201) first.
+
 **Upgrading to v26.10.18:** Embedded launchers can call the public `pyfly.server.launch` boundary before application startup. CLI launch and development reload retain typed server settings, active profiles and the selected event loop. See the [server guide](docs/modules/server.md).
 
 **From v26.10.17:** Native Agentic telemetry follows application-owned providers after lifecycle binding, closes failed streams, and withholds exception content by default. Goal decomposition stops at its structural step budget and reports incomplete goals accurately. See the [observability guide](docs/modules/agentic/observability.md).
