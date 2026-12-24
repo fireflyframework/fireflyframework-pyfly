@@ -26,7 +26,8 @@ class WebhookEvent:
 
 @runtime_checkable
 class WebhookEventStore(Protocol):
-    """Which events were handled. The keys the processor passes start with the event's source."""
+    """Which events were handled. The keys the processor passes are ``<source>:<digest>``, with
+    ``#<listener>`` after it for a listener that handled an event another one has not."""
 
     async def already_processed(self, idempotency_key: str) -> bool: ...
     async def remember(self, idempotency_key: str) -> None: ...
@@ -47,8 +48,13 @@ class WebhookClaimStore(Protocol):
 
 
 class InMemoryWebhookEventStore:
-    def __init__(self) -> None:
-        self._seen: set[str] = set()
+    """Remembers the last *max_events* keys in this process."""
+
+    def __init__(self, max_events: int = 100_000) -> None:
+        if max_events < 1:
+            raise ValueError(f"max_events must be positive, got {max_events}")
+        self._max_events = max_events
+        self._seen: dict[str, None] = {}  # in the order they were remembered
         self._lock = asyncio.Lock()
 
     async def already_processed(self, idempotency_key: str) -> bool:
@@ -57,7 +63,9 @@ class InMemoryWebhookEventStore:
 
     async def remember(self, idempotency_key: str) -> None:
         async with self._lock:
-            self._seen.add(idempotency_key)
+            self._seen[idempotency_key] = None
+            if len(self._seen) > self._max_events:
+                del self._seen[next(iter(self._seen))]
 
 
 class AbstractWebhookEventListener(ABC):
@@ -69,9 +77,9 @@ class AbstractWebhookEventListener(ABC):
     @abstractmethod
     async def handle(self, event: WebhookEvent) -> None: ...
 
-    async def on_error(self, event: WebhookEvent, error: BaseException) -> None:
-        """Take charge of an event :meth:`handle` failed on: keep it for later, or compensate it.
-
-        An override that returns settles the event for this listener, and a new delivery does not run it again.
-        Raise from it to ask the provider for a new delivery, which is what happens when it is not overridden."""
-        raise error
+    async def on_error(self, event: WebhookEvent, error: BaseException) -> bool:
+        """Called when :meth:`handle` fails. Return ``True`` when you took charge of the event, by keeping it for
+        later or compensating it: the event is then settled for this listener, and a new delivery does not run it
+        again. After any other result the provider is asked for a new delivery, so an override that only logs
+        loses nothing."""
+        return False

@@ -51,8 +51,9 @@ class Compensating(Recorder):
         super().__init__(failures=failures)
         self.kept: list[WebhookEvent] = []
 
-    async def on_error(self, event: WebhookEvent, error: BaseException) -> None:
+    async def on_error(self, event: WebhookEvent, error: BaseException) -> bool:
         self.kept.append(event)
+        return True
 
 
 def _processor(*listeners: AbstractWebhookEventListener) -> WebhookProcessor:
@@ -62,9 +63,11 @@ def _processor(*listeners: AbstractWebhookEventListener) -> WebhookProcessor:
     )
 
 
-async def _send(processor: WebhookProcessor, *, source: str = "shop", key: str | None = "evt-1") -> WebhookEvent:
+async def _send(
+    processor: WebhookProcessor, *, source: str = "shop", key: str | None = "evt-1", **body: object
+) -> WebhookEvent:
     headers = {"X-Idempotency-Key": key} if key is not None else {}
-    return await processor.process(source=source, raw_body=json.dumps({"id": "e1"}).encode(), headers=headers)
+    return await processor.process(source=source, raw_body=json.dumps(body or {"id": "e1"}).encode(), headers=headers)
 
 
 async def test_a_failed_event_is_handled_when_the_provider_sends_it_again() -> None:
@@ -105,10 +108,14 @@ async def test_a_listener_that_takes_charge_of_its_failure_settles_the_event() -
     assert listener.handled == []
 
 
-async def test_an_error_handler_that_raises_asks_for_a_new_delivery() -> None:
+@pytest.mark.parametrize("raises", [True, False])
+async def test_an_error_handler_that_does_not_take_charge_asks_for_a_new_delivery(raises: bool) -> None:
     class Undecided(Compensating):
-        async def on_error(self, event: WebhookEvent, error: BaseException) -> None:
-            raise error
+        """Looks at the failure and says nothing of the event."""
+
+        async def on_error(self, event: WebhookEvent, error: BaseException) -> None:  # type: ignore[override]
+            if raises:
+                raise error
 
     listener = Undecided(failures=1)
     processor = _processor(listener)
@@ -168,17 +175,94 @@ async def test_the_same_key_from_two_sources_is_two_events() -> None:
     assert (shop.handled, bank.handled) == (["e1"], ["e1"])
 
 
-async def test_a_key_read_from_the_signed_body_ignores_the_unsigned_header() -> None:
+async def test_a_signed_body_sent_again_is_one_event_whatever_the_header_says() -> None:
+    """No signature covers the header, so whoever can repeat a signed request can change it."""
     listener = Recorder()
-    processor = WebhookProcessor(
-        listeners=[listener],
-        signature_validators={"shop": NoOpSignatureValidator()},
-        event_ids={"shop": lambda event: event.body.get("id")},
-    )
-    await _send(processor, key="first")
-    await _send(processor, key="second")
-    await _send(processor, key=None)
+    processor = _processor(listener)
+    for key in ("first", "second", None):
+        await _send(processor, key=key)
     assert listener.handled == ["e1"]
+
+
+async def test_two_bodies_are_two_events_even_with_one_header() -> None:
+    listener = Recorder()
+    processor = _processor(listener)
+    await _send(processor, id="e1")
+    await _send(processor, id="e2")
+    assert listener.handled == ["e1", "e2"]
+
+
+def _with_event_ids(listener: AbstractWebhookEventListener, *sources: str) -> WebhookProcessor:
+    sources = sources or ("shop",)
+    return WebhookProcessor(
+        listeners=[listener],
+        signature_validators={source: NoOpSignatureValidator() for source in sources},
+        event_ids={source: lambda event: event.body.get("id") for source in sources},
+    )
+
+
+async def test_the_identifier_in_the_signed_content_tells_events_apart() -> None:
+    listener = Recorder()
+    processor = _with_event_ids(listener)
+    await _send(processor, id="e1", attempt=1)
+    await _send(processor, id="e1", attempt=2)
+    assert listener.handled == ["e1"]
+
+
+@pytest.mark.parametrize("missing", [{}, {"id": None}, {"id": ""}, {"id": " "}])
+async def test_an_event_without_its_identifier_is_told_apart_by_its_body(missing: dict[str, object]) -> None:
+    listener = Recorder()
+    processor = _with_event_ids(listener)
+    for amount in (1, 1, 2):
+        await _send(processor, amount=amount, **missing)
+    assert len(listener.handled) == 2
+
+
+async def test_a_header_decides_only_when_the_application_says_so() -> None:
+    listener = Recorder()
+    processor = _processor(listener)
+    processor.register_event_id("shop", lambda event: event.headers.get("X-Idempotency-Key"))
+    for key in ("first", "second", "second"):
+        await _send(processor, key=key)
+    assert listener.handled == ["e1", "e1"]
+
+
+async def test_a_source_and_an_identifier_that_join_alike_are_two_events() -> None:
+    listener, other = Recorder(), Recorder()
+    listener.source, other.source = "a", "a:b"
+    processor = _with_event_ids(listener, "a", "a:b")
+    processor.register(other)
+    await _send(processor, source="a", id="b:1")
+    await _send(processor, source="a:b", id="1")
+    assert (listener.handled, other.handled) == (["b:1"], ["1"])
+
+
+async def test_a_request_cancelled_in_the_second_listener_does_not_run_the_first_again() -> None:
+    entered = asyncio.Event()
+
+    class Slow(Recorder):
+        async def handle(self, event: WebhookEvent) -> None:
+            if not entered.is_set():
+                entered.set()
+                await asyncio.Event().wait()
+            await super().handle(event)
+
+    quick, slow = Recorder(), Slow()
+    processor = _processor(quick, slow)
+    delivery = asyncio.create_task(_send(processor))
+    await entered.wait()
+    delivery.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await delivery
+    await _send(processor)
+    assert (quick.handled, slow.handled) == (["e1"], ["e1"])
+
+
+async def test_the_in_memory_store_forgets_the_oldest_events_first() -> None:
+    store = webhooks.InMemoryWebhookEventStore(max_events=2)
+    for key in ("one", "two", "three"):
+        await store.remember(key)
+    assert [await store.already_processed(key) for key in ("one", "two", "three")] == [False, True, True]
 
 
 class SharedStore:

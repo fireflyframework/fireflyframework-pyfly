@@ -33,8 +33,8 @@ await processor.process(
 )
 ```
 
-An event is remembered once it was handled, so a duplicate (the same source and the same `X-Idempotency-Key`)
-is ignored, and an event that failed is handled when the provider sends it again.
+An event is remembered once it was handled, so a duplicate (the same source and the same signed content) is ignored,
+and an event that failed is handled when the provider sends it again.
 
 ### When a listener fails
 
@@ -53,26 +53,30 @@ except ValueError:
 return Response(status_code=204)
 ```
 
-A listener that keeps its failed events itself overrides `on_error()`. When the override returns, the event is
-settled for that listener and a new delivery does not run it again; when it raises, the provider is asked for a new
-delivery. An override that only logs therefore gives the event up: raise the error after logging it instead.
+A listener that keeps its failed events itself overrides `on_error()` and returns `True`: the event is settled for
+that listener, and a new delivery does not run it again. After any other result, or an exception, the provider is
+asked for a new delivery, so an override that only logs loses nothing.
 
 ```python
 class StripeListener(AbstractWebhookEventListener):
     source = "stripe"
 
-    async def on_error(self, event: WebhookEvent, error: BaseException) -> None:
-        await self.failed_events.save(event)   # ours from now on
+    async def on_error(self, event: WebhookEvent, error: BaseException) -> bool:
+        await self.failed_events.save(event)
+        return True   # ours from now on
 ```
 
 Delivery is at least once. A process that dies after the listener's work and before the event is remembered has it
 handled again, so make a listener's effects repeatable.
 
-### Which identifier tells two deliveries apart
+### What makes two deliveries one event
 
-`X-Idempotency-Key` is a header, and the signature covers the body alone. Whoever can repeat a signed request can
-send it with another header, and a provider that sends no such header is not deduplicated at all. Read the
-identifier from the signed content when it holds one; the header is then ignored for that source:
+The content the signature covers. Two deliveries of a source with the same body are one event, whatever their
+headers say: whoever can repeat a signed request can send it with another `X-Idempotency-Key`. A duplicate found this
+way is logged as a warning.
+
+A provider may send one event with bodies that differ, for example in the number of the attempt. Read the event's
+identifier from the content then:
 
 ```python
 processor = WebhookProcessor(
@@ -81,6 +85,15 @@ processor = WebhookProcessor(
     event_ids={"stripe": lambda event: event.body.get("id")},
 )
 # or, on the auto-configured bean: processor.register_event_id("stripe", lambda event: event.body.get("id"))
+```
+
+An event whose identifier is missing or empty is told apart by its body.
+
+A provider may also send equal bodies for different events, such as a periodic ping, and number them in a header.
+Name that header, and only for a source whose headers you trust, because something else authenticates it:
+
+```python
+processor.register_event_id("internal-gateway", lambda event: event.headers.get("X-Event-Id"))
 ```
 
 ## Idempotency providers (SP-6)
@@ -248,11 +261,16 @@ business deduplication belong in the application.
 
 ### Upgrading to 26.12.01
 
-- `process()` used to return normally when a listener failed, and remembered the event first, so a new delivery was
-  ignored and the event was lost. It now raises `WebhookListenerError` unless the listener overrides `on_error()`.
-  Answer it with a server error, as in [When a listener fails](#when-a-listener-fails).
-- `process()` raises `WebhookInProgressError` when another process is handling the event (Redis store).
-- The keys a `WebhookEventStore` receives start with the source (`stripe:evt_123`), since two sources may use the same
-  identifier. Keys remembered before the upgrade are not recognized: an event the provider sends again across the
-  upgrade may be handled once more.
+- **Check your `on_error()` overrides first.** `process()` used to return normally when a listener failed, and
+  remembered the event first, so a new delivery was ignored and the event was lost. It now raises
+  `WebhookListenerError`, unless the listener's `on_error()` returns `True` to say that it took charge of the event.
+  An override that keeps the event but returns nothing gets it again: return `True` from it.
+- Answer `WebhookListenerError` with a server error, as in [When a listener fails](#when-a-listener-fails).
+  `process()` also raises `WebhookInProgressError` when another process is handling the event (Redis store).
+- Duplicates were told by the `X-Idempotency-Key` header alone. They are now told by the signed content (see
+  [What makes two deliveries one event](#what-makes-two-deliveries-one-event)). If a source sends equal bodies for
+  different events, register the function that tells them apart before you upgrade, or the second one is ignored.
+- The keys a `WebhookEventStore` receives have a new form, `<source>:<digest>`. Keys remembered before the upgrade are
+  not recognized: an event the provider sends again across the upgrade may be handled once more.
+- The in-memory store keeps the last 100,000 keys; it used to keep them all.
 - `TwilioSignatureValidator.is_valid()` refuses a URL with `bodySHA256` unless it gets the `body` too.
