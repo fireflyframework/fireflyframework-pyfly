@@ -29,9 +29,11 @@ each service bean when one is present in the container.  Absent → no-op.
 
 from __future__ import annotations
 
+import logging
 import ssl
 from typing import Annotated, Any
 
+from pyfly.config.auto import unknown_provider
 from pyfly.config.properties.client import ClientTlsProperties
 from pyfly.config.properties.data import parse_bool
 from pyfly.container import Qualifier
@@ -44,6 +46,8 @@ from pyfly.notifications.services import (
     DefaultPushService,
     DefaultSmsService,
 )
+
+_logger = logging.getLogger(__name__)
 
 
 @auto_configuration
@@ -167,8 +171,11 @@ class NotificationsAutoConfiguration:
         )
 
     @bean
+    @conditional_on_missing_bean(SmsProvider)
     def sms_provider(self, config: Config) -> SmsProvider:
-        provider = str(config.get("pyfly.notifications.sms.provider", "dummy")).lower()
+        key = "pyfly.notifications.sms.provider"
+        chosen = config.get(key)
+        provider = str(chosen or "dummy").lower()
         if provider == "twilio":
             from pyfly.notifications.providers.twilio import TwilioSmsProvider
 
@@ -177,6 +184,10 @@ class NotificationsAutoConfiguration:
                 auth_token=str(config.get("pyfly.notifications.sms.twilio.auth-token", "")),
                 from_number=str(config.get("pyfly.notifications.sms.twilio.from-number", "")) or None,
             )
+        if provider != "dummy":
+            raise unknown_provider(key, provider, "dummy", "twilio")
+        if not chosen:
+            _logger.warning("%s is not set: messages are accepted and nothing is delivered", key)
         from pyfly.notifications.providers.dummy import DummySmsProvider
 
         return DummySmsProvider()
@@ -195,8 +206,11 @@ class NotificationsAutoConfiguration:
         )
 
     @bean
+    @conditional_on_missing_bean(PushProvider)
     def push_provider(self, config: Config) -> PushProvider:
-        provider = str(config.get("pyfly.notifications.push.provider", "dummy")).lower()
+        key = "pyfly.notifications.push.provider"
+        chosen = config.get(key)
+        provider = str(chosen or "dummy").lower()
         if provider == "firebase":
             from pyfly.notifications.providers.firebase import FirebasePushProvider
 
@@ -204,6 +218,10 @@ class NotificationsAutoConfiguration:
                 project_id=str(config.get("pyfly.notifications.push.firebase.project-id", "")),
                 access_token=str(config.get("pyfly.notifications.push.firebase.access-token", "")),
             )
+        if provider != "dummy":
+            raise unknown_provider(key, provider, "dummy", "firebase")
+        if not chosen:
+            _logger.warning("%s is not set: messages are accepted and nothing is delivered", key)
         from pyfly.notifications.providers.dummy import DummyPushProvider
 
         return DummyPushProvider()

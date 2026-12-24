@@ -1135,7 +1135,7 @@ Every key below nests under `pyfly:`. Defaults reflect the source.
 | `authorization-server.audience` | (unset) | `aud` claim (comma-separated or list) |
 | `authorization-server.access-token-ttl` | `3600` | Access token lifetime (seconds) |
 | `authorization-server.refresh-token-ttl` | `86400` | Refresh token lifetime (seconds) |
-| `token-store.provider` | `memory` | `memory`, `redis`, or `postgres`; any other value, and `redis` without `redis.asyncio`, falls back to `memory` |
+| `token-store.provider` | `memory` | `memory`, `redis`, or `postgres`; any other value, and `redis` without `redis.asyncio`, falls back to `memory` with a warning |
 | `token-store.redis.url` | falls back to `pyfly.session.redis.url`, then `redis://localhost:6379/0` | Redis URL (redis provider) |
 | `token-store.datasource` | primary | Datasource of the SQL store (postgres provider) |
 | `token-store.url` | — | Alias resolved through the `DataSourceRegistry` (postgres provider) |

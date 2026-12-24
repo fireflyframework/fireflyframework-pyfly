@@ -4,8 +4,9 @@
 
 from __future__ import annotations
 
+from pyfly.config.auto import unknown_provider
 from pyfly.container.bean import bean
-from pyfly.context.conditions import auto_configuration, conditional_on_property
+from pyfly.context.conditions import auto_configuration, conditional_on_missing_bean, conditional_on_property
 from pyfly.core.config import Config
 from pyfly.webhooks.event_listener import InMemoryWebhookEventStore, WebhookEventStore
 from pyfly.webhooks.processor import WebhookProcessor
@@ -15,6 +16,7 @@ from pyfly.webhooks.processor import WebhookProcessor
 @conditional_on_property("pyfly.webhooks.enabled", having_value="true")
 class WebhooksAutoConfiguration:
     @bean
+    @conditional_on_missing_bean(WebhookEventStore)
     def webhook_event_store(self, config: Config) -> WebhookEventStore:
         """Build the idempotency store selected by ``pyfly.webhooks.idempotency.provider``.
 
@@ -50,6 +52,8 @@ class WebhooksAutoConfiguration:
             claim = int(str(config.get("pyfly.webhooks.idempotency.claim-seconds", "300")))
             return RedisWebhookEventStore(client, ttl_seconds=ttl, claim_seconds=claim)
 
+        if provider not in ("in-memory", "memory"):
+            raise unknown_provider("pyfly.webhooks.idempotency.provider", provider, "in-memory", "redis")
         # Default: in-memory (no extra dependencies)
         return InMemoryWebhookEventStore()
 

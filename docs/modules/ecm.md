@@ -106,10 +106,12 @@ pyfly:
 
 | Value | Adapter |
 |-------|---------|
-| `noop` (default) | `NoOpESignatureAdapter` |
+| `noop` (default) | `NoOpESignatureAdapter`: for development. It marks every envelope as signed and sends nothing; when nobody chose it, a warning at the start says so |
 | `docusign` | `DocuSignESignatureAdapter` (`docusign.base-url`, `.account-id`, `.access-token`) |
 | `adobe` | `AdobeSignESignatureAdapter` (`adobe.api-base`, `.access-token`) |
 | `logalty` | `LogaltyESignatureAdapter` (`logalty.api-base`, `.api-key`) |
+
+A name that is not in these tables stops the start (see [Provider Names](configuration.md#provider-names)).
 
 Metadata and folder repositories default to the in-memory implementations
 (`InMemoryMetadataStorage` / `InMemoryFolderRepository`).

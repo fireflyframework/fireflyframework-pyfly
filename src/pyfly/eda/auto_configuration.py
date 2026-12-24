@@ -106,7 +106,7 @@ dead-letter table otherwise).
 import logging
 from typing import Any
 
-from pyfly.config.auto import AutoConfiguration
+from pyfly.config.auto import AutoConfiguration, unknown_provider
 from pyfly.container.bean import bean
 from pyfly.container.container import Container
 from pyfly.context.conditions import (
@@ -227,6 +227,9 @@ class EdaAutoConfiguration:
                 dead_letter_store=dead_letter_store,
             )
 
+        if provider not in ("memory", "in-memory"):
+            known = ("auto", "memory", "kafka", "redis", "rabbitmq", "postgres", "database")
+            raise unknown_provider("pyfly.eda.provider", provider, *known)
         from pyfly.eda.adapters.memory import InMemoryEventBus
 
         return InMemoryEventBus()

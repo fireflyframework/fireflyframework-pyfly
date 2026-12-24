@@ -16,19 +16,23 @@
 # NOTE: No `from __future__ import annotations` — typing.get_type_hints()
 # must resolve return types at runtime for @bean method registration.
 
+import logging
+
 try:
     from pyfly.scheduling.task_scheduler import TaskScheduler
 except ImportError:
     TaskScheduler = object  # type: ignore[misc,assignment]
 
-from pyfly.config.auto import AutoConfiguration
+from pyfly.config.auto import AutoConfiguration, unknown_provider
 from pyfly.container.bean import bean
 from pyfly.container.container import Container
 from pyfly.container.exceptions import NoSuchBeanError, NoUniqueBeanError
-from pyfly.context.conditions import auto_configuration, conditional_on_class
+from pyfly.context.conditions import auto_configuration, conditional_on_class, conditional_on_missing_bean
 from pyfly.core.config import Config
 from pyfly.scheduling.lock import DistributedLock, InProcessDistributedLock, LocalLock
 from pyfly.scheduling.ports.outbound import TaskExecutorPort
+
+_logger = logging.getLogger(__name__)
 
 
 @auto_configuration
@@ -37,6 +41,7 @@ class SchedulingAutoConfiguration:
     """Auto-configures a TaskScheduler bean (and its distributed lock) when croniter is installed."""
 
     @bean
+    @conditional_on_missing_bean(DistributedLock)
     def distributed_lock(self, config: Config, container: Container) -> DistributedLock:
         """Select the @scheduled lock backend (Spring/ShedLock parity).
 
@@ -92,6 +97,14 @@ class SchedulingAutoConfiguration:
             return LeaseLock(datasource, create_table=creates_tables(registry.properties.ddl_auto))
         if provider == "memory":
             return InProcessDistributedLock()
+        if provider == "redis":
+            _logger.warning(
+                "pyfly.scheduling.lock.provider=redis but redis.asyncio is not installed: jobs take no lock, and "
+                "every instance runs them"
+            )
+        elif provider != "none":
+            known = ("none", "memory", "redis", "database", "postgres")
+            raise unknown_provider("pyfly.scheduling.lock.provider", provider, *known)
         return LocalLock()
 
     @bean

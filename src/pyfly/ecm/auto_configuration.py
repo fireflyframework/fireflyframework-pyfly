@@ -30,10 +30,12 @@ switch providers purely via YAML, mirroring Spring's ECM starter:
 
 from __future__ import annotations
 
+import logging
 import tempfile
 
+from pyfly.config.auto import unknown_provider
 from pyfly.container.bean import bean
-from pyfly.context.conditions import auto_configuration, conditional_on_property
+from pyfly.context.conditions import auto_configuration, conditional_on_missing_bean, conditional_on_property
 from pyfly.core.config import Config
 from pyfly.ecm.adapters.local_filesystem import LocalFilesystemStorageAdapter
 from pyfly.ecm.adapters.noop_esignature import NoOpESignatureAdapter
@@ -45,6 +47,8 @@ from pyfly.ecm.ports import (
     MetadataStoragePort,
 )
 from pyfly.ecm.services import DocumentService, ESignatureService
+
+_logger = logging.getLogger(__name__)
 
 
 @auto_configuration
@@ -59,9 +63,10 @@ class EcmAutoConfiguration:
         return InMemoryFolderRepository()
 
     @bean
+    @conditional_on_missing_bean(DocumentStoragePort)
     def document_storage(self, config: Config) -> DocumentStoragePort:
         """Select the storage adapter from ``pyfly.ecm.storage.provider`` (audit #120)."""
-        provider = str(config.get("pyfly.ecm.storage.provider", "local")).lower()
+        provider = str(config.get("pyfly.ecm.storage.provider") or "local").lower()
 
         if provider in ("s3", "aws"):
             from pyfly.ecm.adapters.aws_s3 import AwsS3StorageAdapter
@@ -91,6 +96,8 @@ class EcmAutoConfiguration:
                 key_prefix=str(config.get("pyfly.ecm.storage.gcs.key-prefix", "") or ""),
             )
 
+        if provider != "local":
+            raise unknown_provider("pyfly.ecm.storage.provider", provider, "local", "s3", "azure", "gcs")
         base_dir = config.get("pyfly.ecm.storage.local.base-dir") or tempfile.mkdtemp(prefix="pyfly-ecm-")
         return LocalFilesystemStorageAdapter(base_dir)
 
@@ -104,9 +111,12 @@ class EcmAutoConfiguration:
         return DocumentService(storage=storage, metadata=metadata, folders=folders)
 
     @bean
+    @conditional_on_missing_bean(ESignatureAdapter)
     def esignature_adapter(self, config: Config) -> ESignatureAdapter:
         """Select the e-signature adapter from ``pyfly.ecm.esignature.provider`` (audit #120)."""
-        provider = str(config.get("pyfly.ecm.esignature.provider", "noop")).lower()
+        key = "pyfly.ecm.esignature.provider"
+        chosen = config.get(key)
+        provider = str(chosen or "noop").lower()
 
         if provider == "docusign":
             from pyfly.ecm.adapters.docusign import DocuSignESignatureAdapter
@@ -133,6 +143,10 @@ class EcmAutoConfiguration:
                 api_key=str(config.get("pyfly.ecm.esignature.logalty.api-key", "")),
             )
 
+        if provider != "noop":
+            raise unknown_provider(key, provider, "noop", "docusign", "adobe", "logalty")
+        if not chosen:
+            _logger.warning("%s is not set: every envelope is marked as signed and nothing is sent to anyone", key)
         return NoOpESignatureAdapter()
 
     @bean

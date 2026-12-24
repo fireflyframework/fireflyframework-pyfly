@@ -38,6 +38,12 @@ class AutoConfiguration:
             return False
 
 
+def unknown_provider(key: str, value: str, *known: str) -> ValueError:
+    """The error of a configuration key that names an adapter nobody knows. Raise it rather than take a default one:
+    a mistyped name must not become an in-memory store, or an adapter that only pretends to send."""
+    return ValueError(f"Unknown {key} {value!r}; choose {', '.join(known[:-1])} or {known[-1]}.")
+
+
 def discover_auto_configurations() -> list[type]:
     """Discover @auto_configuration classes via ``pyfly.auto_configuration`` entry points.
 
