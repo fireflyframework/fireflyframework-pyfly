@@ -100,6 +100,10 @@ jobs:
     needs: verify-ci
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # the identity that signs the attestation
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -111,6 +115,12 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv build
+      # Applications install the wheel from its release address, so they need a way to check who built it:
+      # gh attestation verify pyfly-*.whl --repo fireflyframework/fireflyframework-pyfly
+      - name: Attest the wheel and the source distribution
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist
