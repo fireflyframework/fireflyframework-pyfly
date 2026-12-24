@@ -155,6 +155,30 @@ A host can implement the same `CredentialResolver` protocol against its secret s
 For direct environment-backed providers, omit `credential` instead. If a spec uses
 legacy or native `settings`, pass `factory.settings_for(spec)` as `model_settings`.
 
+### Which credential, and which endpoint
+
+A credential on the specification is the only one used, and it travels only to the
+specification's endpoint:
+
+| Specification | Credential sent | Endpoint |
+|---|---|---|
+| `credential` and `base_url` | The specification's | `base_url` |
+| `credential` alone | The specification's | The provider's own endpoint. `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, and `GOOGLE_GEMINI_BASE_URL` are not used, and a warning names the one that was set |
+| Neither | The provider's environment variable | The environment's endpoint, else the provider's own |
+| `base_url` alone, with an OpenAI-compatible provider | `OPENAI_API_KEY` when it is set | `base_url`. State a credential when that key does not belong to the endpoint |
+
+- On Bedrock, a key pair always signs the request; `AWS_BEARER_TOKEN_BEDROCK` applies only
+  when the specification has no credential. `base_url` becomes the client's endpoint URL. The
+  other AWS settings (`AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL`, profiles) keep their AWS meaning.
+- A provider that uses an OpenAI class and is not OpenAI, Azure, Ollama, or OpenRouter
+  (`deepseek`, `groq`, `xai`, a private gateway) needs `base_url` when it carries a credential.
+  Without one the build fails, because the OpenAI client would send that key to OpenAI.
+- Azure has no common endpoint: `AZURE_OPENAI_ENDPOINT` still applies when `base_url` is omitted.
+
+> **Upgrading.** Earlier releases let those variables redirect or replace an explicit credential.
+> An application that relied on it, for example a gateway configured with `ANTHROPIC_BASE_URL`
+> and a credential from a resolver, must set `base_url` on the specification.
+
 A spec that cannot be followed — an unknown class, a reference with no resolver, a Bedrock
 credential of the wrong shape, invalid Azure configuration — raises `ModelBuildError` naming
 what is wrong. It is a configuration error, so the message says what would fix it and nothing

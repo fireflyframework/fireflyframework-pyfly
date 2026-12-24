@@ -19,6 +19,7 @@ from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 
+from pyfly.agentic.models._endpoints import OPENAI, endpoint_for
 from pyfly.agentic.models.spec import ModelClientPolicy, ModelSpec
 from pyfly.client.ports.outbound import StreamingHttpClientPort
 
@@ -176,6 +177,8 @@ def build_openai_model(
         provider_class = _OwnedOllamaProvider
     elif base_url and secret is None and not (os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI_ADMIN_KEY")):
         secret = "unused"
+    else:
+        base_url = endpoint_for(spec, secret, OPENAI)
     kwargs: dict[str, Any] = {"base_url": base_url, "api_key": secret, "max_retries": policy.max_retries}
     if policy.timeout is not None:
         kwargs["timeout"] = policy.timeout

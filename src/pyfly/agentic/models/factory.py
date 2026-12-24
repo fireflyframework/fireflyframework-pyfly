@@ -45,6 +45,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.profiles import DEFAULT_PROFILE, ModelProfile, merge_profile
 
 from pyfly.agentic.model_utils import detect_model_family
+from pyfly.agentic.models._endpoints import ANTHROPIC, GOOGLE, OPENAI, endpoint_for
 from pyfly.agentic.models.claude import (
     bedrock_claude_profile,
     claude_capabilities,
@@ -443,7 +444,8 @@ def _anthropic(spec: ModelSpec, secret: str | None, profile: ModelProfile | None
     from pydantic_ai.models.anthropic import AnthropicModel
     from pydantic_ai.providers.anthropic import AnthropicProvider
 
-    return AnthropicModel(spec.model, provider=AnthropicProvider(api_key=secret), **_profile_kwargs(profile))
+    provider = AnthropicProvider(api_key=secret, base_url=endpoint_for(spec, secret, ANTHROPIC))
+    return AnthropicModel(spec.model, provider=provider, **_profile_kwargs(profile))
 
 
 def _openai_provider(spec: ModelSpec, secret: str | None) -> Any:
@@ -474,7 +476,7 @@ def _openai_provider(spec: ModelSpec, secret: str | None) -> Any:
     # Empty environment values should also permit keyless compatible endpoints.
     if spec.base_url and secret is None and not (os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI_ADMIN_KEY")):
         secret = "unused"
-    return OpenAIProvider(base_url=spec.base_url, api_key=secret)
+    return OpenAIProvider(base_url=endpoint_for(spec, secret, OPENAI), api_key=secret)
 
 
 def _openai_chat(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) -> Model:
@@ -511,13 +513,37 @@ def _bedrock(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) 
             "A Bedrock credential is carried as 'accessKeyId:secretAccessKey'. This one does not have that shape, "
             "so it cannot be split into the two values the SDK needs."
         )
-    return BedrockConverseModel(
-        spec.model,
-        provider=BedrockProvider(
-            region_name=spec.region, aws_access_key_id=access_key or None, aws_secret_access_key=secret_key or None
-        ),
-        **_profile_kwargs(profile),
-    )
+    if secret is None:
+        provider = BedrockProvider(region_name=spec.region, base_url=spec.base_url)
+    else:
+        provider = BedrockProvider(bedrock_client=_bedrock_client(spec, access_key, secret_key))
+    return BedrockConverseModel(spec.model, provider=provider, **_profile_kwargs(profile))
+
+
+def _bedrock_client(spec: ModelSpec, access_key: str, secret_key: str) -> Any:
+    """A client that signs with this key pair only.
+
+    The SDK's provider prefers ``AWS_BEARER_TOKEN_BEDROCK`` over a key pair it was given, and so does botocore
+    unless the signature version is stated.
+    """
+    import boto3  # type: ignore[import-untyped]
+    from botocore.config import Config  # type: ignore[import-untyped]
+    from botocore.exceptions import NoRegionError  # type: ignore[import-untyped]
+
+    try:
+        return boto3.Session(
+            aws_access_key_id=access_key, aws_secret_access_key=secret_key, region_name=spec.region
+        ).client(
+            "bedrock-runtime",
+            endpoint_url=spec.base_url,
+            config=Config(
+                signature_version="v4",
+                read_timeout=float(os.getenv("AWS_READ_TIMEOUT", "300")),
+                connect_timeout=float(os.getenv("AWS_CONNECT_TIMEOUT", "60")),
+            ),
+        )
+    except NoRegionError as exc:
+        raise ModelBuildError("Bedrock needs a region; set region on the specification or AWS_DEFAULT_REGION.") from exc
 
 
 def _google(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) -> Model:
@@ -529,9 +555,9 @@ def _google(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) -
     if spec.provider == "google-vertex":
         if not spec.project:
             raise ModelBuildError("Vertex AI needs a project id; the spec is missing one.")
-        provider = GoogleCloudProvider(project=spec.project, location=spec.region)
+        provider = GoogleCloudProvider(project=spec.project, location=spec.region, base_url=spec.base_url)
     else:
-        provider = GoogleProvider(api_key=secret or "")
+        provider = GoogleProvider(api_key=secret or "", base_url=endpoint_for(spec, secret, GOOGLE))
     return GoogleModel(spec.model, provider=provider, **_profile_kwargs(profile))
 
 
@@ -539,7 +565,8 @@ def _mistral(spec: ModelSpec, secret: str | None, profile: ModelProfile | None) 
     from pydantic_ai.models.mistral import MistralModel
     from pydantic_ai.providers.mistral import MistralProvider
 
-    return MistralModel(spec.model, provider=MistralProvider(api_key=secret or ""), **_profile_kwargs(profile))
+    provider = MistralProvider(api_key=secret or "", base_url=spec.base_url)
+    return MistralModel(spec.model, provider=provider, **_profile_kwargs(profile))
 
 
 Builder = Callable[[ModelSpec, "str | None", "ModelProfile | None"], Model]
@@ -576,6 +603,22 @@ DEFAULT_CLASS_BY_PROVIDER: Mapping[str, str] = {
     "google-vertex": "GoogleModel",
     "mistral": "MistralModel",
 }
+
+
+_OPENAI_CLASSES = frozenset({"OpenAIChatModel", "OpenAIResponsesModel"})
+#: Providers served by an OpenAI class whose endpoint the SDK or the environment already names.
+_OWN_ENDPOINT = frozenset(
+    {
+        "openai",
+        "openai-chat",
+        "openai-responses",
+        "azure",
+        "azure-chat",
+        "azure-responses",
+        "ollama",
+        "openrouter",
+    }
+)
 
 
 class ModelFactory:
@@ -629,6 +672,11 @@ class ModelFactory:
             raise ModelBuildError(
                 f"The spec asks for {class_name!r}, which this factory cannot build. Known classes: "
                 f"{', '.join(sorted(BUILDERS))}."
+            )
+        if secret and not spec.base_url and class_name in _OPENAI_CLASSES and spec.provider not in _OWN_ENDPOINT:
+            raise ModelBuildError(
+                f"{spec.provider}:{spec.model} carries a credential and no base_url. Without one the OpenAI client "
+                "would send it to OpenAI; set base_url to the provider's endpoint."
             )
         if self._client_policy is not None:
             if class_name not in {"OpenAIChatModel", "OpenAIResponsesModel", "OpenRouterModel"} or spec.provider in {
