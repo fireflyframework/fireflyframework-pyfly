@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 from typing import Any
 from unittest.mock import AsyncMock
@@ -847,42 +848,47 @@ class TestContextPopulation:
 # ── Exponential backoff ───────────────────────────────────────
 
 
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The delays that the orchestrator asks for between attempts, in seconds; none of them is waited for.
+
+    ``TestBackoff`` proves that a delay is really waited. Here only its length matters, and a clock would measure how
+    busy the machine is.
+    """
+    asked: list[float] = []
+    real_timeout = asyncio.timeout
+
+    def end_at_once(delay: float) -> asyncio.Timeout:
+        asked.append(delay)
+        return real_timeout(0)
+
+    monkeypatch.setattr("pyfly.transactional.saga.engine.execution_orchestrator.asyncio.timeout", end_at_once)
+    return asked
+
+
+def _fails_until(attempt: int) -> StepInvoker:
+    """An invoker whose step fails until its *attempt*-th call."""
+    calls: list[str] = []
+
+    async def invoke(step_def: StepDefinition, bean: Any, context: SagaContext, step_input: Any = None) -> str:
+        calls.append(step_def.id)
+        if len(calls) < attempt:
+            raise RuntimeError("transient")
+        return "ok"
+
+    return _make_invoker_from_fn(invoke)
+
+
 class TestExponentialBackoff:
     @pytest.mark.anyio
-    async def test_exponential_backoff_doubles(self, ctx: SagaContext, events: AsyncMock) -> None:
+    async def test_exponential_backoff_doubles(self, ctx: SagaContext, events: AsyncMock, waits: list[float]) -> None:
         """Backoff delay doubles on each retry (exponential)."""
-        timestamps: list[float] = []
+        saga = _make_saga({"A": _make_step_def("A", retry=4, backoff_ms=50)})
 
-        async def invoke(
-            step_def: StepDefinition,
-            bean: Any,
-            context: SagaContext,
-            step_input: Any = None,
-        ) -> str:
-            timestamps.append(time.monotonic())
-            if len(timestamps) < 3:
-                raise RuntimeError("transient")
-            return "ok"
+        await SagaExecutionOrchestrator(_fails_until(4), events).execute(saga, ctx)
 
-        invoker = _make_invoker_from_fn(invoke)
-
-        steps = {
-            "A": _make_step_def("A", retry=3, backoff_ms=50),
-        }
-        saga = _make_saga(steps)
-
-        orchestrator = SagaExecutionOrchestrator(invoker, events)
-        await orchestrator.execute(saga, ctx)
-
-        assert len(timestamps) == 3
-        gap1_ms = (timestamps[1] - timestamps[0]) * 1000
-        gap2_ms = (timestamps[2] - timestamps[1]) * 1000
-
-        # First gap ~50ms, second ~100ms (doubled)
-        assert gap1_ms >= 35
-        assert gap2_ms >= 70
-        # Second gap should be roughly double the first
-        assert gap2_ms > gap1_ms * 1.5
+        assert waits == pytest.approx([0.05, 0.1, 0.2])
+        assert ctx.step_statuses["A"] == StepStatus.DONE
 
 
 # ── Jitter ────────────────────────────────────────────────────
@@ -890,35 +896,19 @@ class TestExponentialBackoff:
 
 class TestJitter:
     @pytest.mark.anyio
-    async def test_jitter_varies_delay(self, ctx: SagaContext, events: AsyncMock) -> None:
-        """With jitter enabled, delays vary between attempts across runs."""
-        timestamps: list[float] = []
+    async def test_jitter_varies_delay(
+        self, ctx: SagaContext, events: AsyncMock, waits: list[float], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With jitter_factor=0.5 each delay is between half and one and a half times its backoff, and they differ."""
+        monkeypatch.setattr("pyfly.transactional.saga.engine.execution_orchestrator.random", random.Random(20261224))
+        saga = _make_saga({"A": _make_step_def("A", retry=20, backoff_ms=100, jitter=True, jitter_factor=0.5)})
 
-        async def invoke(
-            step_def: StepDefinition,
-            bean: Any,
-            context: SagaContext,
-            step_input: Any = None,
-        ) -> str:
-            timestamps.append(time.monotonic())
-            if len(timestamps) < 2:
-                raise RuntimeError("transient")
-            return "ok"
+        await SagaExecutionOrchestrator(_fails_until(20), events).execute(saga, ctx)
 
-        invoker = _make_invoker_from_fn(invoke)
-
-        steps = {
-            "A": _make_step_def("A", retry=2, backoff_ms=100, jitter=True, jitter_factor=0.5),
-        }
-        saga = _make_saga(steps)
-
-        orchestrator = SagaExecutionOrchestrator(invoker, events)
-        await orchestrator.execute(saga, ctx)
-
-        gap_ms = (timestamps[1] - timestamps[0]) * 1000
-        # With jitter_factor=0.5, delay is 100 * (1 + uniform(-0.5, 0.5))
-        # So range is 50..150 ms — just verify it's in a reasonable range
-        assert 30 <= gap_ms <= 200
+        shares = [wait / (0.1 * 2**attempt) for attempt, wait in enumerate(waits)]
+        assert len(shares) == 19
+        assert all(0.5 <= share <= 1.5 for share in shares)
+        assert min(shares) < 0.75 and max(shares) > 1.25
 
 
 # ── Cancelled saga engine ─────────────────────────────────────

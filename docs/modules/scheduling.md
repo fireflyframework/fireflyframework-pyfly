@@ -684,7 +684,7 @@ pyfly:
   built by the auto-config from `pyfly.scheduling.lock.redis.url` (default
   `redis://localhost:6379/0`) and injected — the adapter never imports `redis`
   itself. Selected only when `redis.asyncio` is importable; otherwise the bean
-  falls back to `LocalLock`. Keys are prefixed `pyfly:schedlock:`.
+  falls back to `LocalLock` with a warning, and every instance runs the job. Keys are prefixed `pyfly:schedlock:`.
 - **`database`** — `LeaseLock`; a ShedLock-style **lease table**
   (`pyfly_locks`: `name`, `lock_until`, `locked_at`, `locked_by`, `fence`) on
   the datasource named by `pyfly.scheduling.lock.datasource` (or given by

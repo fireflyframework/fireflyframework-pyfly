@@ -18,6 +18,7 @@ from __future__ import annotations
 import abc
 import importlib
 import inspect
+import logging
 import pkgutil
 import types
 from typing import TYPE_CHECKING, Protocol
@@ -25,13 +26,22 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from pyfly.container.container import Container
 
+_logger = logging.getLogger(__name__)
 
-def scan_package(package_name: str, container: Container) -> int:
+
+class ModuleScanError(ImportError):
+    """A module of a scanned package could not be imported, so its beans would be missing."""
+
+
+def scan_package(package_name: str, container: Container, *, strict: bool = False) -> int:
     """Scan a package for stereotype-decorated classes and register them.
 
     Args:
         package_name: Dotted package name to scan (e.g. "myapp.services").
         container: Container to register discovered classes into.
+        strict: Raise :class:`ModuleScanError` for a submodule that cannot be imported. By default it is left out,
+            with a warning that names it and says why: it may be an adapter whose optional package is not installed,
+            or a mistyped import.
 
     Returns:
         Number of classes registered.
@@ -48,8 +58,10 @@ def scan_package(package_name: str, container: Container) -> int:
             try:
                 submodule = importlib.import_module(modname)
                 count += _register_from_module(submodule, container)
-            except ImportError:
-                continue
+            except ImportError as error:
+                if strict:
+                    raise ModuleScanError(f"Cannot import {modname} to scan it for beans: {error}") from error
+                _logger.warning("module_not_scanned: %s, whose beans are left out: %s", modname, error)
 
     return count
 

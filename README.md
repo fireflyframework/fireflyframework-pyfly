@@ -13,7 +13,7 @@
   <a href="https://github.com/fireflyframework"><img src="https://img.shields.io/badge/Firefly_Framework-official-ff6600?logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyeiIvPjwvc3ZnPg==" alt="Firefly Framework"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.12%2B-blue?logo=python&logoColor=white" alt="Python 3.12+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License: Apache 2.0"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-26.11.08-brightgreen" alt="Version: 26.11.08"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-26.12.01-brightgreen" alt="Version: 26.12.01"></a>
   <a href="https://mypy-lang.org/"><img src="https://img.shields.io/badge/type--checked-mypy%20strict-blue?logo=python&logoColor=white" alt="Type Checked: mypy strict"></a>
   <a href="https://docs.astral.sh/ruff/"><img src="https://img.shields.io/badge/code%20style-ruff-purple?logo=ruff&logoColor=white" alt="Code Style: Ruff"></a>
   <a href="#philosophy"><img src="https://img.shields.io/badge/async-first-brightgreen" alt="Async First"></a>
@@ -337,7 +337,7 @@ Third-party packages can register their own auto-configurations by adding entrie
 my-addon = "my_package.auto_configuration:MyAutoConfiguration"
 ```
 
-**The practical workflow:** During development, install `uv add "pyfly[full]"` (or `pip install pyfly[full]`) and everything auto-wires. In production Docker images, install only the extras you need (e.g., `pyfly[web,data-relational,cache]`) and the discovered auto-configurations bind exactly those adapters. You can always override any auto-configured adapter with explicit `provider` settings in `pyfly.yaml` or by registering your own bean.
+**The practical workflow:** During development, install the `full` extra and everything auto-wires. Take it from the GitHub release, as in [Installation](#installation): the package called `pyfly` on PyPI is another project. In production Docker images, install only the extras you need (e.g., `pyfly[web,data-relational,cache]`) and the discovered auto-configurations bind exactly those adapters. You can always override any auto-configured adapter with explicit `provider` settings in `pyfly.yaml` or by registering your own bean.
 
 ---
 
@@ -851,6 +851,8 @@ See **[`samples/lumen/`](samples/lumen/README.md)** for an end-to-end DDD micros
 
 > **Note:** PyFly is distributed exclusively via [GitHub Releases](https://github.com/fireflyframework/fireflyframework-pyfly/releases). It is **not** published to PyPI.
 
+**Upgrading to v26.12.01:** two changes can stop the start of an existing application, and six change what it does. Read [Upgrading](docs/upgrading.md#to-261201) first.
+
 **Upgrading to v26.10.18:** Embedded launchers can call the public `pyfly.server.launch` boundary before application startup. CLI launch and development reload retain typed server settings, active profiles and the selected event loop. See the [server guide](docs/modules/server.md).
 
 **From v26.10.17:** Native Agentic telemetry follows application-owned providers after lifecycle binding, closes failed streams, and withholds exception content by default. Goal decomposition stops at its structural step budget and reports incomplete goals accurately. See the [observability guide](docs/modules/agentic/observability.md).
@@ -881,13 +883,13 @@ hotfix baseline and the migration from the removed Presidio backend.
 
 ```bash
 # Install the latest release (uv)
-uv add "pyfly @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/latest/download/pyfly-26.11.8-py3-none-any.whl"
+uv add "pyfly @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/latest/download/pyfly-26.12.1-py3-none-any.whl"
 
 # Install with specific extras
-uv add "pyfly[web,data-relational,cache] @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/latest/download/pyfly-26.11.8-py3-none-any.whl"
+uv add "pyfly[web,data-relational,cache] @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/latest/download/pyfly-26.12.1-py3-none-any.whl"
 
 # Or with pip
-pip install "pyfly @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/latest/download/pyfly-26.11.8-py3-none-any.whl"
+pip install "pyfly @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/latest/download/pyfly-26.12.1-py3-none-any.whl"
 ```
 
 ### One-Line Install (CLI + Framework)
@@ -1220,6 +1222,7 @@ The git tag and human-readable display use the leading-zero form (`v26.05.01`); 
 
 The full release history lives in **[CHANGELOG.md](CHANGELOG.md)** ([Keep a Changelog](https://keepachangelog.com/) format). Recent highlights:
 
+- **`v26.12.01`** (2026-12-24) — security fixes, opt-outs that take effect, stricter configuration, and one page on [upgrading](docs/upgrading.md).
 - **`v26.11.08`** (2026-11-13) — add native OpenRouter support and correct Agentic lifecycle, request isolation, telemetry and management security.
 - **`v26.11.07`** (2026-11-02) — type native streaming responses, expose OAuth validation and protect signed downloads from inherited credentials.
 - **`v26.11.06`** (2026-11-02) — persist independent human approvals, fenced worker continuation and atomic native audit through the primary Data transaction.

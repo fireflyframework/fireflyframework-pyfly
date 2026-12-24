@@ -2,7 +2,7 @@
 
 This guide covers every way to install PyFly — from the interactive installer for first-time users to manual uv/pip commands for CI/CD pipelines.
 
-> **Note:** PyFly is distributed exclusively via GitHub as part of the [Firefly Framework](https://github.com/fireflyframework) organization. It is **not** published to PyPI. All installation methods require cloning the repository first.
+> **Note:** PyFly is distributed exclusively via GitHub as part of the [Firefly Framework](https://github.com/fireflyframework) organization. It is **not** published to PyPI, and the package called `pyfly` there is another project: `pip install pyfly` or `uv add pyfly` in a project that does not have PyFly yet installs that one. Clone the repository, as below, or name the wheel of a [release](https://github.com/fireflyframework/fireflyframework-pyfly/releases), as in [Extras Syntax](#extras-syntax).
 
 ---
 
@@ -60,6 +60,9 @@ pyfly doctor
 ### Python 3.12+
 
 PyFly requires Python 3.12 or later for modern type hint features (`type` statement, `TypeVar` improvements, and performance optimizations).
+
+CI runs the test suite on Python 3.12, 3.13, 3.14, and 3.15. On Python 3.15, leave out the `agentic-vectorstores-chroma`
+and `agentic-all` extras: Chroma needs `onnxruntime`, which has no wheel for that release yet.
 
 **macOS:**
 ```bash
@@ -282,16 +285,23 @@ pip install -e .
 
 ### Extras Syntax
 
-With uv:
+In a project that does not have PyFly yet, name the wheel of the release you want, with the extras. For release
+`v26.12.01`:
 
 ```bash
-uv add "pyfly[web]"                           # Web only
-uv add "pyfly[web,data-relational]"           # Web + SQL data
-uv add "pyfly[web,data-relational,security]"  # Web + SQL data + security
-uv add "pyfly[full]"                          # Everything
+uv add "pyfly[web,data-relational] @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/download/v26.12.01/pyfly-26.12.1-py3-none-any.whl"
 ```
 
-With pip:
+From then on the project keeps that source, and an extra is added by its name. The guides write it this way:
+
+```bash
+uv add "pyfly[security]"   # adds the extra to the dependency above
+```
+
+`pyfly new` writes the wheel of its own release in the projects it creates. An older project that depends on
+`pyfly[...]` alone needs the wheel added by hand.
+
+With pip, from a clone:
 
 ```bash
 pip install -e ".[web]"                              # Web only
@@ -531,7 +541,7 @@ PyFly Doctor
     ✓ mypy — Type checker
 
   PyFly packages:
-    ✓ pyfly v26.11.08
+    ✓ pyfly v26.12.01
 
   All checks passed!
 ```

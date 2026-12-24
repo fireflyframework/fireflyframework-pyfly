@@ -106,7 +106,7 @@ dead-letter table otherwise).
 import logging
 from typing import Any
 
-from pyfly.config.auto import AutoConfiguration
+from pyfly.config.auto import AutoConfiguration, chosen_name, unknown_provider
 from pyfly.container.bean import bean
 from pyfly.container.container import Container
 from pyfly.context.conditions import (
@@ -119,7 +119,7 @@ from pyfly.context.events import ApplicationEventPublisher
 from pyfly.core.config import Config
 from pyfly.eda.dlq import EdaDeadLetterStore
 from pyfly.eda.domain_events import DomainEventPublisher
-from pyfly.eda.health import EventPublisherHealthIndicator
+from pyfly.eda.health import EventDeliveryHealthIndicator, EventPublisherHealthIndicator
 from pyfly.eda.ports.outbound import EventPublisher
 from pyfly.eda.ports.outbox import OutboxStore
 
@@ -227,6 +227,9 @@ class EdaAutoConfiguration:
                 dead_letter_store=dead_letter_store,
             )
 
+        if provider not in ("memory", "in-memory"):
+            known = ("auto", "memory", "kafka", "redis", "rabbitmq", "postgres", "database")
+            raise unknown_provider("pyfly.eda.provider", provider, *known)
         from pyfly.eda.adapters.memory import InMemoryEventBus
 
         return InMemoryEventBus()
@@ -438,6 +441,7 @@ class EdaAutoConfiguration:
             "retention": settings.retention,
             "start_position": settings.start_position,
             "dead_letter_store": dead_letter_store,
+            "unmatched_events": settings.unmatched_events,
         }
         channel = str(config.get("pyfly.eda.postgres.channel", "pyfly_eda") or "pyfly_eda")
         if kind == "mongo":
@@ -522,7 +526,8 @@ class EdaAutoConfiguration:
         serializers read both shapes); Avro/Protobuf remain opt-in stubs ('bring
         your own' schema), but the selection is now reachable.
         """
-        fmt = str(config.get("pyfly.eda.serialization-format", "json")).lower()
+        known = ("json", "firefly-json", "avro", "protobuf")
+        fmt = chosen_name(config, "pyfly.eda.serialization-format", *known, aliases={"proto": "protobuf"})
         if fmt == "firefly-json":
             from pyfly.eda.serializers import FireflyJsonEventSerializer
 
@@ -531,7 +536,7 @@ class EdaAutoConfiguration:
             from pyfly.eda.serializers import AvroEventSerializer
 
             return AvroEventSerializer()
-        if fmt in ("protobuf", "proto"):
+        if fmt == "protobuf":
             from pyfly.eda.serializers import ProtobufEventSerializer
 
             return ProtobufEventSerializer()
@@ -544,7 +549,7 @@ class EdaAutoConfiguration:
 @conditional_on_class("pyfly.actuator")
 @conditional_on_property("pyfly.eda.provider")
 class EdaHealthAutoConfiguration:
-    """Register the :class:`EventPublisherHealthIndicator` when the actuator is on.
+    """Register the event publisher's readiness and liveness indicators when the actuator is on.
 
     Registered separately from :class:`EdaAutoConfiguration` so it only
     activates when the actuator subsystem is present. The actuator's
@@ -555,3 +560,7 @@ class EdaHealthAutoConfiguration:
     @bean(name="eda_health")
     def eda_health_indicator(self, event_publisher: EventPublisher) -> EventPublisherHealthIndicator:
         return EventPublisherHealthIndicator(event_publisher)
+
+    @bean(name="eda_delivery")
+    def eda_delivery_indicator(self, event_publisher: EventPublisher) -> EventDeliveryHealthIndicator:
+        return EventDeliveryHealthIndicator(event_publisher)

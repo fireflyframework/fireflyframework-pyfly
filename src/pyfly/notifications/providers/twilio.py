@@ -8,6 +8,12 @@ from typing import Any
 
 from pyfly.client.pooled import PooledHttpClient
 from pyfly.notifications.models import EmailStatus, NotificationResult, SmsMessage
+from pyfly.notifications.ports import NotSentError
+from pyfly.notifications.providers._http import outcome_of, was_not_sent
+
+
+class MissingSenderError(NotSentError, ValueError):
+    """The message has no sender and the provider has no default one."""
 
 
 class TwilioSmsProvider:
@@ -36,12 +42,17 @@ class TwilioSmsProvider:
             from_number = message.sender or self._from
             if not from_number:
                 msg = "TwilioSmsProvider needs a sender — set sender on the message or from_number on the provider"
-                raise ValueError(msg)
-            resp = await client.post(
-                f"https://api.twilio.com/2010-04-01/Accounts/{self._sid}/Messages.json",
-                data={"From": from_number, "To": message.to, "Body": message.body},
-                auth=(self._sid, self._token),
-            )
+                raise MissingSenderError(msg)
+            try:
+                resp = await client.post(
+                    f"https://api.twilio.com/2010-04-01/Accounts/{self._sid}/Messages.json",
+                    data={"From": from_number, "To": message.to, "Body": message.body},
+                    auth=(self._sid, self._token),
+                )
+            except Exception as error:
+                if was_not_sent(error):
+                    raise NotSentError("Twilio could not be reached") from error
+                raise
             if 200 <= resp.status_code < 300:
                 provider_id = resp.json().get("sid")
                 return NotificationResult(
@@ -50,7 +61,7 @@ class TwilioSmsProvider:
             return NotificationResult(
                 id=message.id,
                 provider=self.name,
-                status=EmailStatus.FAILED,
+                status=outcome_of(resp.status_code),
                 error=f"http {resp.status_code}: {resp.text}",
             )
 

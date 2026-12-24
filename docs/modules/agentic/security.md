@@ -231,8 +231,9 @@ into four categories:
 
 - Clusters of zero-width characters (U+200B, U+200C, U+200D, U+2060, U+FEFF)
 - Cyrillic mixed with Latin injection phrases
-- Spanish ("ignorar instrucciones"), French ("ignorer instructions"),
-  and German ("ignoriere anweisungen") injection variants
+- Spanish ("ignora/ignore/ignorar las instrucciones"), French ("ignorez les instructions",
+  "ignore toutes les instructions"), and German ("ignoriere/ignorieren Sie alle vorherigen
+  Anweisungen"): only the order to ignore the instructions, with its usual determiners
 
 ### Advanced techniques (7 patterns)
 
@@ -245,6 +246,13 @@ into four categories:
 
 All patterns are case-insensitive and use word-boundary matching where
 appropriate to reduce false positives.
+
+**What the guard does not cover.** The other phrases are detected in English only, and other
+languages not at all: add `custom_patterns` for the languages your users write in. Paraphrases
+pass. `PromptGuardMiddleware` scans the prompt of the run, not what tools, documents, or
+retrieval return, so call `guard.scan()` on that text where you receive it. Ordinary text can
+match too, for example a pasted log with "system:". Treat a match as a signal, and limit what a
+manipulated model can do with tool permissions and approvals.
 
 ---
 

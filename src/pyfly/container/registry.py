@@ -17,7 +17,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, get_args
+from types import UnionType
+from typing import Any, Union, get_args, get_origin
 
 from pyfly.container.types import Scope, ScopeSpec
 
@@ -60,16 +61,16 @@ class Registration:
         """Readable bean name: the explicit ``name`` if set, otherwise a
         union-safe rendering of ``impl_type``.
 
-        PEP 604 unions (``X | Y``) and other typing constructs have no
-        ``__name__``, so deriving a default name via ``impl_type.__name__``
-        raises ``AttributeError``. Fall back to the union member names, then
-        ``str()``, so bean-name derivation never crashes on a union impl type.
+        A union (``X | Y``) is named after its members: it has no ``__name__``
+        before Python 3.14, and ``Union``, whatever its members, from then on.
+        Other typing constructs without a ``__name__`` give their members too,
+        then ``str()``, so bean-name derivation never crashes.
         """
         if self.name:
             return self.name
         impl = self.impl_type
         direct = getattr(impl, "__name__", None)
-        if isinstance(direct, str):
+        if isinstance(direct, str) and get_origin(impl) not in (Union, UnionType):
             return direct
         args = get_args(impl)
         if args:

@@ -492,6 +492,12 @@ class DatabaseHealthIndicator:
     async def health(self) -> HealthStatus: ...
 ```
 
+The indicators of what a restart does not repair are readiness-only: the database, MongoDB, the event bus
+(`eda_health`), the cache and the orchestration store. When one is away the process leaves the load balancer and is
+not restarted. `eda_delivery` is liveness-only: it is `DOWN` when the process stopped delivering events for good.
+Before 26.12.01 the event bus, the cache and the orchestration store failed liveness too, so a pause of the database
+restarted every process that used them.
+
 The bean scan (`install_health_indicators`) honors that attribute. It skips an indicator instance that
 is already registered under another name, so an explicit `add_indicator("db", indicator, groups=...)`
 made before the scan is kept.

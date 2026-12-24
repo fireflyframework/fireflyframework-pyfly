@@ -32,8 +32,6 @@ from pyfly.websocket.handler import WebSocketSession
 
 _logger = logging.getLogger(__name__)
 
-_CONTROLLER_STEREOTYPES = ("rest_controller", "controller")
-
 
 class WebSocketRegistrar:
     """Discovers ``@websocket_mapping`` methods and builds Starlette WebSocket routes.
@@ -52,10 +50,9 @@ class WebSocketRegistrar:
         """
         routes: list[WebSocketRoute] = []
 
-        for cls, _reg in ctx.container._registrations.items():
-            if getattr(cls, "__pyfly_stereotype__", "") not in _CONTROLLER_STEREOTYPES:
-                continue
+        from pyfly.web.adapters.starlette.controller import controllers, serves_controller
 
+        for cls in controllers(ctx):
             base_path = getattr(cls, "__pyfly_request_mapping__", "")
 
             for attr_name in dir(cls):
@@ -68,7 +65,7 @@ class WebSocketRegistrar:
                     continue
 
                 full_path = base_path + ws_mapping["path"]
-                handler = self._make_lazy_handler(ctx, cls, attr_name)
+                handler = serves_controller(self._make_lazy_handler(ctx, cls, attr_name), cls)
                 routes.append(WebSocketRoute(full_path, handler))
 
         return routes

@@ -6,7 +6,7 @@ Lumen's support team needs to explain wallet review policy. The assistant reads 
 
 Our complete companion is `samples/agentic-book`. Its real Pydantic AI `TestModel` generates deterministic responses without credentials or provider requests. This makes the examples reproducible on Python 3.12 and 3.13. It does not establish the accuracy, cost or latency of a production model. The test data, policy IDs and effects are fictional.
 
-This release uses Pydantic AI 2.59.0 and adapts optional sandbox execution to
+This release uses Pydantic AI 2.84.0 and adapts optional sandbox execution to
 Monty 0.0.23. Optional evaluation retains Ragas 0.2.6, the compatible LangChain
 community 0.3 adapter and datasets >=5.0.1. Resolve the complete application
 graph: newer Ragas and datasets releases have API or dependency conflicts in the

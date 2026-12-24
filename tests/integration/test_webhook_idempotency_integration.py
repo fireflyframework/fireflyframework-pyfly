@@ -96,3 +96,32 @@ async def test_redis_store_ttl_is_set(redis_url: str) -> None:
         assert 0 < ttl <= ttl_seconds
     finally:
         await client.aclose()
+
+
+@requires_docker
+@pytest.mark.asyncio
+async def test_redis_store_lets_one_process_claim_an_event_at_a_time(redis_url: str) -> None:
+    """A claim excludes the other process, only its holder releases it, and it expires on its own."""
+    import redis.asyncio as aioredis
+
+    from pyfly.webhooks.redis_event_store import RedisWebhookEventStore
+
+    client_a = aioredis.from_url(redis_url)
+    client_b = aioredis.from_url(redis_url)
+    try:
+        store_a = RedisWebhookEventStore(client_a, claim_seconds=30)
+        store_b = RedisWebhookEventStore(client_b, claim_seconds=30)
+        event = "shop:evt_4"
+
+        assert await store_a.claim(event) is True
+        assert await store_b.claim(event) is False
+        await store_b.release(event)
+        assert await store_b.claim(event) is False
+        assert 0 < await client_a.ttl("webhook:idem:claim:" + event) <= 30
+        assert await store_a.already_processed(event) is False
+
+        await store_a.release(event)
+        assert await store_b.claim(event) is True
+    finally:
+        await client_a.aclose()
+        await client_b.aclose()

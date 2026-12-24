@@ -13,6 +13,7 @@ except ImportError:
     except ImportError:  # pragma: no cover - optional dep
         Mistral = None  # type: ignore[assignment,misc]
 
+from pyfly.agentic._credential_address import admitted_address
 from pyfly.agentic.embeddings.base import BaseEmbedder
 from pyfly.agentic.exceptions import EmbeddingProviderError
 
@@ -40,7 +41,8 @@ class MistralEmbedder(BaseEmbedder):
             raise ImportError(
                 "The 'mistralai' package is required for MistralEmbedder. Install it with: pip install mistralai"
             )
-        self._client = Mistral(api_key=api_key)
+        address = admitted_address("mistral", "mistral", secret=api_key, base_url=None, name=type(self).__name__)
+        self._client = Mistral(api_key=api_key, server_url=address)
 
     async def _embed_batch(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
         """Embed a single batch of texts via the Mistral API."""

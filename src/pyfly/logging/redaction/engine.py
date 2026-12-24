@@ -154,4 +154,6 @@ def build_redactor(props: RedactionProperties) -> Redactor | None:
             "pyfly.logging.redaction.engine supports regex (or auto as a regex alias); "
             "remove obsolete NLP engine settings and use regex"
         )
+    if props.mask not in ("placeholder", "partial", "hash"):
+        raise ValueError(f"Unknown pyfly.logging.redaction.mask {props.mask!r}; choose placeholder, partial or hash.")
     return RegexRedactor(props.entities, props.mask, props.extra_patterns, props.preserve_patterns)

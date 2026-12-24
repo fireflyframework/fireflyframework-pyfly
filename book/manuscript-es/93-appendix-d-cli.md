@@ -7,8 +7,9 @@ migraciones de base de datos y diagnóstico del entorno. Está construida con
 **Click** para el análisis de comandos y con **Rich** para la salida coloreada en
 la terminal.
 
-**Instalación:** `uv add "pyfly[cli]"` (o `uv sync --extra cli`). Requiere Click,
-Rich, Jinja2 y questionary.
+**Instalación:** `uv add "pyfly[cli]"` en un proyecto que ya toma PyFly de su release
+de GitHub, como en el inicio rápido (o `uv sync --extra cli` en un clon). Requiere
+Click, Rich, Jinja2 y questionary.
 
 **Punto de entrada:** `pyfly` — registrado como script de consola en `pyproject.toml`.
 

@@ -109,7 +109,9 @@ def test_default_core_does_not_enable_agentic(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     project = tmp_path / "plain-service"
     assert "agentic" not in yaml.safe_load((project / "pyfly.yaml").read_text())["pyfly"]
-    assert tomllib.loads((project / "pyproject.toml").read_text())["project"]["dependencies"] == ["pyfly"]
+    assert tomllib.loads((project / "pyproject.toml").read_text())["project"]["dependencies"] == [
+        f"pyfly @ {CURRENT_WHEEL}"
+    ]
 
 
 @pytest.mark.parametrize("add_to_existing", [False, True])
@@ -224,14 +226,13 @@ def test_add_agentic_keeps_one_existing_source_for_multiple_pyfly_requirements(t
 
 @pytest.mark.parametrize("metadata", ["allow-direct-references = false", "allow-ambiguous-features = true"])
 def test_add_agentic_preserves_existing_hatch_metadata_policy(tmp_path: Path, metadata: str) -> None:
-    runner = CliRunner()
-    created = runner.invoke(cli, ["new", "hatch-agent", "--directory", str(tmp_path)])
-    assert created.exit_code == 0, created.output
-    project = tmp_path / "hatch-agent"
-    manifest = project / "pyproject.toml"
-    original = manifest.read_text() + "\n[tool.hatch.metadata]\n" + metadata + "\n"
+    manifest = tmp_path / "pyproject.toml"
+    original = (
+        '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+        '[project]\nname = "app"\ndependencies = ["pyfly"]\n[tool.hatch.metadata]\n' + metadata + "\n"
+    )
     manifest.write_text(original)
-    added = runner.invoke(cli, ["add", "agentic"], obj={"cwd": project})
+    added = CliRunner().invoke(cli, ["add", "agentic"], obj={"cwd": tmp_path})
     if metadata == "allow-direct-references = false":
         assert added.exit_code == 1, added.output
         assert "allow-direct-references=true" in added.output

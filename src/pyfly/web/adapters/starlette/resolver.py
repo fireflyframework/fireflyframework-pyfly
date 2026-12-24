@@ -26,11 +26,25 @@ from starlette.requests import Request
 
 from pyfly.kernel.exceptions import InvalidRequestException
 from pyfly.web.message_converters import JsonMessageConverter, MessageConverter, MessageConverterRegistry
-from pyfly.web.params import Body, Cookie, File, Form, Header, PathVar, QueryParam, UploadedFile, inspect_binding
+from pyfly.web.params import (
+    Body,
+    Cookie,
+    File,
+    Form,
+    Header,
+    PathVar,
+    QueryParam,
+    UploadedFile,
+    declared_type,
+    inspect_binding,
+)
+from pyfly.web.text_values import TextValue
 
 _MISSING = object()
 # Fallback reader when no app-level registry is present (e.g. a unit-constructed resolver).
 _DEFAULT_READER: MessageConverter = JsonMessageConverter()
+# The bindings whose value arrives as text.
+_TEXT_BINDINGS = (PathVar, QueryParam, Header, Cookie)
 
 
 def _permits_none(tp: Any) -> bool:
@@ -52,6 +66,7 @@ class ResolvedParam:
     default: Any = _MISSING
     validate: bool = False
     required: bool = True
+    text: TextValue | None = None  # a path variable, query parameter, header or cookie
 
 
 class ParameterResolver:
@@ -102,6 +117,7 @@ class ParameterResolver:
                     default=default,
                     validate=validate,
                     required=required,
+                    text=TextValue(declared_type(hint)) if binding in _TEXT_BINDINGS else None,
                 )
             )
 
@@ -145,11 +161,11 @@ class ParameterResolver:
                 return param.default
             msg = f"Missing path variable: {param.name}"
             raise ValueError(msg)
-        return self._coerce(raw, param.inner_type)
+        return self._convert([raw], param, "path")
 
     def _resolve_query_param(self, request: Request, param: ResolvedParam) -> Any:
-        raw = request.query_params.get(param.name)
-        if raw is None:
+        raw = request.query_params.getlist(param.name)
+        if not raw:
             if param.default is not _MISSING:
                 return param.default
             if param.required:
@@ -159,7 +175,7 @@ class ParameterResolver:
                     context={"parameter": param.name, "location": "query"},
                 )
             return None
-        return self._coerce(raw, param.inner_type)
+        return self._convert(raw, param, "query")
 
     def _select_reader(self, request: Request) -> MessageConverter:
         """Pick a message converter for the request Content-Type (app registry or default)."""
@@ -186,24 +202,31 @@ class ParameterResolver:
             # Valid[Body[T]] or Valid[T]: catch Pydantic errors for a structured 422
             from pydantic import ValidationError as PydanticValidationError
 
-            from pyfly.kernel.exceptions import ValidationException
-
             try:
                 return reader.read(body_bytes, param.inner_type)
             except PydanticValidationError as exc:
-                errors = exc.errors()
-                detail = "; ".join(f"{'.'.join(str(loc) for loc in e['loc'])}: {e['msg']}" for e in errors)
-                raise ValidationException(
-                    f"Validation failed: {detail}",
-                    code="VALIDATION_ERROR",
-                    context={"errors": errors},
-                ) from exc
+                raise self._rejected_body(request, exc) from exc
         return reader.read(body_bytes, param.inner_type)
+
+    @staticmethod
+    def _rejected_body(request: Request, error: Any) -> Exception:
+        """The answer to a body that is not valid: the application's own converter's, when one comes before the
+        built-in converter, or the documented 422, which shows the caller the values it sent."""
+        from pyfly.web.converters import ExceptionConverterService, PydanticExceptionConverter, validation_exception
+
+        try:
+            service = getattr(request.app.state, "pyfly_exception_converter_service", None)
+        except (KeyError, AttributeError):
+            service = None
+        converter = service.converter_for(error) if isinstance(service, ExceptionConverterService) else None
+        if converter is None or isinstance(converter, PydanticExceptionConverter):
+            return validation_exception(error, include_input=True)
+        return converter.convert(error)
 
     def _resolve_header(self, request: Request, param: ResolvedParam) -> Any:
         header_name = param.name.replace("_", "-")
-        raw = request.headers.get(header_name)
-        if raw is None:
+        raw = request.headers.getlist(header_name)
+        if not raw:
             if param.default is not _MISSING:
                 return param.default
             if param.required:
@@ -213,7 +236,7 @@ class ParameterResolver:
                     context={"parameter": header_name, "location": "header"},
                 )
             return None
-        return self._coerce(raw, param.inner_type)
+        return self._convert(raw, param, "header", name=header_name)
 
     def _resolve_cookie(self, request: Request, param: ResolvedParam) -> Any:
         raw = request.cookies.get(param.name)
@@ -227,7 +250,16 @@ class ParameterResolver:
                     context={"parameter": param.name, "location": "cookie"},
                 )
             return None
-        return self._coerce(raw, param.inner_type)
+        return self._convert([raw], param, "cookie")
+
+    @staticmethod
+    def _convert(texts: list[Any], param: ResolvedParam, location: str, *, name: str | None = None) -> Any:
+        """The declared type's value of a parameter that arrived as *texts* (several when it was repeated)."""
+        text = param.text
+        assert text is not None  # every binding that reaches this is one of _TEXT_BINDINGS
+        # A scalar that was repeated keeps the value it always had: the last one of a query, the first header.
+        chosen = texts if text.repeated else [texts[-1] if location == "query" else texts[0]]
+        return text.convert(chosen, name=name or param.name, location=location)
 
     def _run_validation(self, value: Any, param: ResolvedParam) -> Any:
         """Run Pydantic validation on a resolved value.
@@ -249,30 +281,6 @@ class ParameterResolver:
             return validate_model(param.inner_type, value)
 
         return value
-
-    def _coerce(self, value: str, target_type: type) -> Any:
-        """Coerce a string value to the target type.
-
-        Handles ``Optional[T]`` / ``T | None`` union types by unwrapping to the
-        first non-NoneType argument before coercion.
-        """
-        # Unwrap Optional[T] (typing.Union[T, None]) or T | None (types.UnionType)
-        actual_type = target_type
-        origin = get_origin(target_type)
-        if origin is Union or isinstance(target_type, types.UnionType):
-            non_none = [a for a in get_args(target_type) if a is not type(None)]
-            actual_type = non_none[0] if non_none else str
-
-        if actual_type is str:
-            return value
-        try:
-            return actual_type(value)
-        except (ValueError, TypeError) as exc:
-            type_name = getattr(actual_type, "__name__", repr(actual_type))
-            raise InvalidRequestException(
-                f"Cannot convert '{value}' to {type_name}",
-                code="TYPE_CONVERSION_ERROR",
-            ) from exc
 
     async def _resolve_file(self, request: Request, param: ResolvedParam) -> Any:
         """Resolve a File[UploadedFile] or File[list[UploadedFile]] parameter."""

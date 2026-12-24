@@ -244,53 +244,64 @@ def test_default_resolvers_is_tuple() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Claude 5: a price row the framework carries until genai-prices does
+# Price rows a host adds for a model the catalogue does not know
 # ---------------------------------------------------------------------------
 
 
-def test_claude_5_framework_prices_agree_with_current_catalog() -> None:
-    from pyfly.agentic.observability.cost_resolvers import (
-        DEFAULT_RESOLVERS,
-        framework_price_table_cost,
-        genai_prices_cost,
-        resolve_cost,
-    )
+@pytest.fixture
+def unpublished_model(monkeypatch: pytest.MonkeyPatch) -> str:
+    from pyfly.agentic.observability import cost_resolvers
 
-    ctx = CostContext(model="anthropic:claude-opus-5", input_tokens=1_000_000, output_tokens=1_000_000)
-    assert genai_prices_cost(ctx) == pytest.approx(30.0)
-    assert framework_price_table_cost(ctx) == pytest.approx(30.0)
-    assert resolve_cost(ctx) == pytest.approx(30.0)
-    # The table runs before genai-prices, and only for ids it carries.
-    assert DEFAULT_RESOLVERS.index(framework_price_table_cost) < DEFAULT_RESOLVERS.index(genai_prices_cost)
-    assert (
-        framework_price_table_cost(CostContext(model="anthropic:claude-haiku-4-5", input_tokens=1, output_tokens=1))
-        is None
-    )
+    monkeypatch.setitem(cost_resolvers.FRAMEWORK_PRICE_TABLE, "claude-next-9", cost_resolvers.PriceRow(2.0, 10.0))
+    return "claude-next-9"
 
 
-def test_claude_5_cache_tokens_are_priced_at_the_provider_multipliers() -> None:
-    from pyfly.agentic.observability.cost_resolvers import framework_price_table_cost
+@pytest.mark.parametrize(
+    "form", ["anthropic:{}", "{}", "bedrock:us.anthropic.{}-v1:0", "anthropic:{}-20270401", "google-vertex:{}@20270401"]
+)
+def test_a_price_row_covers_every_reference_to_its_model(unpublished_model: str, form: str) -> None:
+    from pyfly.agentic.observability.cost_resolvers import resolve_cost
 
     ctx = CostContext(
-        model="claude-sonnet-5",
+        model=form.format(unpublished_model),
         input_tokens=1_000_000,
-        output_tokens=0,
+        output_tokens=1_000_000,
         cache_creation_tokens=1_000_000,
         cache_read_tokens=1_000_000,
     )
-    # $2 input + $2 * 1.25 cache write + $2 * 0.10 cache read
-    assert framework_price_table_cost(ctx) == pytest.approx(2.0 + 2.5 + 0.2)
+    # $2 input + $2 * 1.25 cache write + $2 * 0.10 cache read + $10 output
+    assert resolve_cost(ctx, strict=True) == pytest.approx(2.0 + 2.5 + 0.2 + 10.0)
 
 
-def test_bedrock_and_dated_claude_5_ids_resolve_to_the_same_row() -> None:
+def test_a_price_row_does_not_price_the_next_version_of_its_model(unpublished_model: str) -> None:
     from pyfly.agentic.observability.cost_resolvers import framework_price_table_cost
 
-    for model in (
-        "bedrock:anthropic.claude-opus-5",
-        "bedrock:us.anthropic.claude-opus-5-v1:0",
-        "bedrock:global.anthropic.claude-opus-5",
-        "anthropic:claude-opus-5-20260401",
-        "claude-opus-5@20260401",
-    ):
-        ctx = CostContext(model=model, input_tokens=1_000_000, output_tokens=0)
-        assert framework_price_table_cost(ctx) == pytest.approx(5.0), model
+    ctx = CostContext(model=f"anthropic:{unpublished_model}-5", input_tokens=1, output_tokens=1)
+    assert framework_price_table_cost(ctx) is None
+
+
+@pytest.mark.parametrize(
+    ("model", "usd"),
+    [
+        ("anthropic:claude-opus-5-5", 4 + 20),
+        ("anthropic:claude-opus-5-6", 4 + 20),
+        ("anthropic:claude-sonnet-5-6", 2 + 10),
+        ("anthropic:claude-fable-5-2", 8 + 40),
+        ("anthropic:claude-fable-5", 10 + 50),
+        ("bedrock:global.anthropic.claude-opus-5-5", 4 + 20),
+        ("bedrock:eu.anthropic.claude-opus-5-5", 4.4 + 22),
+        ("bedrock:eu.anthropic.claude-sonnet-5", 2.2 + 11),
+    ],
+)
+def test_each_claude_model_costs_its_own_published_price(model: str, usd: float) -> None:
+    from pyfly.agentic.observability.cost_resolvers import resolve_cost
+
+    ctx = CostContext(model=model, input_tokens=1_000_000, output_tokens=1_000_000)
+    assert resolve_cost(ctx, strict=True) == pytest.approx(usd)
+
+
+def test_a_claude_model_without_a_price_is_unknown_and_not_the_price_of_an_older_one() -> None:
+    from pyfly.agentic.observability.cost_resolvers import UnknownModelCostError, resolve_cost
+
+    with pytest.raises(UnknownModelCostError):
+        resolve_cost(CostContext(model="anthropic:claude-opus-5-99", input_tokens=1, output_tokens=1), strict=True)

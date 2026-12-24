@@ -42,14 +42,14 @@ async def test_shell_failure_waits_for_owned_child_and_pipe_cleanup(monkeypatch,
         "sys.stderr.write('fictional stderr\\n' * 10000); sys.stderr.flush(); time.sleep(30)"
     )
     command = shlex.join([sys.executable, "-u", "-c", script])
-    tool = ShellTool(allowed_commands=[sys.executable], timeout=0.05 if ending in ("timeout", "direct_timeout") else 10)
+    tool = ShellTool(allowed_commands=[sys.executable], timeout=0.5 if ending in ("timeout", "direct_timeout") else 10)
     operation = tool._execute if ending == "direct_timeout" else tool.execute
     task = asyncio.create_task(operation(command=command))
     try:
         await asyncio.wait_for(created.wait(), timeout=2)
         if ending in ("timeout", "direct_timeout"):
             expected = TimeoutError if ending == "direct_timeout" else ToolError
-            with pytest.raises(expected, match="timed out after 0.05s"):
+            with pytest.raises(expected, match="timed out after 0.5s"):
                 await asyncio.wait_for(task, timeout=2)
         else:
             task.cancel()

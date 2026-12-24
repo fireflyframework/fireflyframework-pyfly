@@ -22,6 +22,7 @@ from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from pyfly.logging import get_logger
+from pyfly.web.converters import error_text
 
 logger = get_logger("pyfly.web")
 
@@ -62,7 +63,7 @@ class RequestLoggingMiddleware:
                 path=request.url.path,
                 duration_ms=round(duration_ms, 2),
                 transaction_id=tx_id,
-                error=str(exc),
+                error=error_text(exc),
                 error_type=type(exc).__name__,
             )
             raise

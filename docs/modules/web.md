@@ -457,7 +457,7 @@ async def list_orders(
   (`code="MISSING_PARAMETER"`), which maps to **HTTP 400** — it no longer silently binds
   `None`. To make a parameter optional, give it a default (`status: QueryParam[str] = None`)
   or annotate it `QueryParam[str | None]`.
-- The raw string value is automatically coerced to the annotated type `T`.
+- The text is converted to the annotated type `T` (see [Type Coercion](#type-coercion)); a list takes every repetition.
 
 > **Note:** a parameter is treated as *required* when it has no Python default **and** its
 > type does not admit `None`. The same rule applies to `Header[T]` and `Cookie[T]` below.
@@ -520,21 +520,51 @@ default or `Cookie[str | None]` to make it optional.
 
 ### Type Coercion
 
-The `ParameterResolver` automatically coerces string values from the HTTP request to the annotated inner type `T`:
+The value of a `PathVar`, `QueryParam`, `Header` or `Cookie` arrives as text, and the `ParameterResolver` converts it
+to the declared type `T`:
 
-| Target Type | Conversion                          |
-|-------------|-------------------------------------|
-| `str`       | Passed through unchanged            |
-| `int`       | `int(value)`                        |
-| `float`     | `float(value)`                      |
-| `bool`      | `bool(value)`                       |
-| `UUID`      | `UUID(value)`                       |
-| Any other   | `T(value)` -- calls the constructor |
+| Target type | Accepted text |
+|-------------|---------------|
+| `str` | Any text, unchanged |
+| `int`, `float`, `Decimal`, `UUID` | A number, or a UUID |
+| `bool` | `true`, `1`, `yes`, `on`, and `false`, `0`, `no`, `off`, in any case; an empty value is `False` |
+| `date`, `datetime` | ISO 8601, such as `2027-01-06` or `2027-01-06T10:30:00Z`; a bare number is refused |
+| An `Enum`, a `Literal` | One of its values |
+| `list[T]`, `set[T]`, `tuple[T, ...]` | The parameter once per item: `?id=1&id=2` |
+| A class of your own: a dataclass, a `NamedTuple`, any other | Whatever its constructor accepts, called with the text alone. One that raises `ValueError` or `TypeError` answers 400, and an error of yours answers as itself |
 
-The coercion is performed by the `_coerce()` method of `ParameterResolver`.
+`T | None` converts like `T`. A scalar that is repeated keeps its last value in the query string.
+
+The OpenAPI document describes a class of your own as a string, also inside a list.
+
+Constraints are checked, item by item in a list, and are the ones the OpenAPI document shows:
+
+```python
+from typing import Annotated
+from pydantic import Field
+
+@get_mapping("/orders")
+async def list_orders(
+    self,
+    size: QueryParam[Annotated[int, Field(ge=1, le=100)]] = 20,
+    state: QueryParam[list[OrderState]] = None,
+) -> list[OrderResponse]: ...
+```
+
+| The value | Error | Status |
+|-----------|-------|--------|
+| Is not of the declared type | `InvalidRequestException`, `code="TYPE_CONVERSION_ERROR"`, with `context` naming the `parameter`, its `location` and the `expected` type | 400 |
+| Breaks a constraint | `ValidationException`, `code="VALIDATION_ERROR"`, with `context.errors` (`loc` is `["query", "size"]`) | 422 |
+
+Neither error repeats the value: it may be a token, and errors reach logs.
+
+**Upgrading to 26.12.01.** The value used to be passed to the type's constructor. `?flag=false` was therefore `True`,
+a `date` always failed, a list was split into letters, and constraints were documented but not checked. If a client
+relied on any text meaning `True`, send `true`. A request that breaks a declared constraint now gets 422.
 
 Source files:
 - `src/pyfly/web/params.py` -- binding type definitions
+- `src/pyfly/web/text_values.py` -- the conversion of text values
 - `src/pyfly/web/adapters/starlette/resolver.py` -- `ParameterResolver`
 
 ---
@@ -654,6 +684,25 @@ This exception is then handled by the global exception handler, producing a stru
 
 The `context.errors` array contains the full list of Pydantic validation errors, each with `type`, `loc` (field location), `msg` (human-readable message), `input` (the invalid value), and `ctx` (constraint context).
 
+`input` is what the caller sent. When a field is missing it is the whole object around it, passwords included, and a
+proxy or a client may keep the response. Leave it out of every validation error with:
+
+```yaml
+pyfly:
+  web:
+    validation:
+      include-input: false   # default: true
+```
+
+An error from anything else never shows `input`: a bare `Body[T]`, or something the handler validated itself, with the
+model or with `validate_model()` (a stored row, another service's answer). The value may not be the caller's. Neither
+does the request log, which names the fields that failed and why.
+
+The message of an error and the names of its fields are always shown and logged. Do not write the rejected value in
+the message of a validator of your own, nor the text of a `ValidationError` in another exception's message.
+
+**Upgrading to 26.12.01.** Those errors, and the log line `http_request_failed`, used to show the rejected values.
+
 ### Valid[T] vs. Bare Body[T]
 
 The key difference between `Valid[T]` and bare `Body[T]`:
@@ -662,8 +711,8 @@ The key difference between `Valid[T]` and bare `Body[T]`:
 |-------------------------|-----------------------------------------------|----------------------------------------------|
 | Deserialization         | `model_validate_json(body_bytes)`             | Same                                         |
 | On validation error     | Raw Pydantic `ValidationError` propagates     | Caught and converted to `ValidationException`|
-| HTTP response           | May produce 500 if no converter configured    | Always produces structured 422               |
-| Error detail            | Pydantic's default format                     | `code="VALIDATION_ERROR"`, `context={"errors": [...]}` |
+| HTTP response           | Structured 422, from the exception converter  | Always produces structured 422               |
+| Error detail            | The same, without `input`                     | `code="VALIDATION_ERROR"`, `context={"errors": [...]}` |
 | OpenAPI                 | Same request body schema                      | Same request body schema                     |
 
 **Recommendation:** Use `Valid[T]` for all endpoints that accept user input. It ensures that validation failures always produce clean, structured 422 responses that API consumers can programmatically parse.
@@ -1012,6 +1061,10 @@ With it enabled, a `ResourceNotFoundException("widget not found", code="WIDGET_N
 ```
 
 The response uses the `application/problem+json` media type. `type`, `title`, `status`, `detail`, and `instance` are the standard RFC 7807 members (`title` is the HTTP reason phrase for the status; `instance` is the request path). `code`, `transactionId`, `timestamp`, and an optional `context` are pyfly extension members. The same exception-to-status mapping described under [Exception-to-Status Mapping](#exception-to-status-mapping) applies in both modes.
+
+In this mode an unknown route, a method a route does not allow and a refused CSRF check are problem documents too, with
+the codes `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `CSRF_TOKEN_MISSING` and `CSRF_TOKEN_INVALID`. Without it they keep the
+format they had: the framework's own for the first two, and `{"error": "..."}` for the third.
 
 Source files:
 - `src/pyfly/web/adapters/starlette/errors.py` -- `global_exception_handler`, problem+json emission
@@ -2247,6 +2300,12 @@ The `ControllerRegistrar` (`src/pyfly/web/adapters/starlette/controller.py`) is 
 5. Collects `@exception_handler` methods for the controller.
 6. Wraps each handler in an async endpoint that resolves parameters, calls the handler, converts the return value, and dispatches exceptions to the appropriate handler.
 7. Returns a list of Starlette `Route` objects.
+
+A controller that a profile or a condition leaves out has no route and is not in the OpenAPI document. An ASGI module
+builds the application before the context starts, so the registrar asks `ApplicationContext.selects(cls)`, which
+decides profiles and the conditions on properties, classes and resources. The conditions on other beans
+(`@conditional_on_missing_bean`) are decided when the context starts, and the routes of a controller they leave out are
+taken away then.
 
 ### Route Metadata for OpenAPI
 

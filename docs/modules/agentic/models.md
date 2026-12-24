@@ -155,6 +155,71 @@ A host can implement the same `CredentialResolver` protocol against its secret s
 For direct environment-backed providers, omit `credential` instead. If a spec uses
 legacy or native `settings`, pass `factory.settings_for(spec)` as `model_settings`.
 
+### Which credential, and which endpoint
+
+**A credential travels only to an address that its own source chose.** There are two sources,
+the specification and the environment, and the factory never mixes them:
+
+| Specification | Credential sent | Endpoint |
+|---|---|---|
+| `credential` and `base_url` | The specification's | `base_url` |
+| `credential` alone | The specification's | The provider's own endpoint. `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, and `AWS_ENDPOINT_URL` are not used, and a warning names the one that was set |
+| Neither | The environment's | The environment's endpoint, else the provider's own |
+| `base_url` alone | None | `base_url`, for an endpoint without authentication |
+
+Anything else fails with `ModelBuildError` before a client exists:
+
+- **`base_url` alone, while the environment holds a key for that client** (`OPENAI_API_KEY`,
+  `OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `AZURE_OPENAI_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`).
+  Say which credential belongs to the address: `Credential.api_key(os.environ["OPENAI_API_KEY"])`, or any text for an
+  endpoint without authentication. Anthropic, Google, and Mistral always need the credential.
+- **`credential` alone, for a provider without an endpoint of its own**: Azure, Ollama,
+  `deepseek`, `groq`, a private gateway, or any vendor served by another provider's
+  `model_class`. Set `base_url`.
+- **An empty credential**, inline or from a resolver. It never means the environment's key.
+- **A credential or a `base_url` on `google-vertex`**, which authenticates with the machine's
+  own identity.
+- **`ANTHROPIC_CUSTOM_HEADERS` or `OPENAI_CUSTOM_HEADERS`, whatever they hold**, beside a
+  `credential` or a `base_url`. A gateway can read its key from any header, so all of them belong
+  to the environment. State the headers of a specification in
+  `settings={"extra_headers": {...}}`.
+- **A setting that would change the address.** `region` (Bedrock, Vertex AI) takes lowercase
+  letters, digits, and hyphens; `project` also dots and colons; `api_version` (Azure) letters,
+  digits, hyphens, dots, and underscores. A Google, Vertex AI, or Azure `model` is one or more
+  plain names separated by `/`. The SDKs paste these values into a host name or a path.
+
+A `base_url` that only repeats the environment's address, such as
+`base_url=os.environ["AZURE_OPENAI_ENDPOINT"]`, still belongs to the environment and uses its key.
+This works for the provider that owns the variable. A provider without an address variable of its
+own (`deepseek`, `groq`, `xai`, a private gateway) is refused even when its `base_url` repeats
+`OPENAI_BASE_URL`: state its credential, or use `provider="openai"`.
+[Embedders](embeddings.md#which-key-and-which-address) and vector stores follow the same rule.
+
+Some values are not credentials and keep their usual behavior:
+
+- On Bedrock, a role or key pair of the machine signs a request to `base_url`, such as a private
+  endpoint. Its secret does not travel; a session token does, and is useless without the secret.
+  Region and profile settings keep their AWS meaning.
+- `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` are identifiers. The OpenAI SDK sends them with every
+  request, also to a `base_url`.
+
+The clients never follow a redirect to another address. The builders in `BUILDERS` apply the same
+rule as `ModelFactory`.
+
+> **Upgrading.** Check these before you deploy:
+>
+> - **`base_url` now counts for Anthropic, Google, Mistral, and Bedrock.** Earlier releases
+>   ignored it there. An old value that nobody noticed now receives the credential of the
+>   specification: remove it or correct it.
+> - An explicit credential no longer follows `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`,
+>   `GOOGLE_GEMINI_BASE_URL`, `OLLAMA_BASE_URL`, `AZURE_OPENAI_ENDPOINT`, or `AWS_ENDPOINT_URL`.
+>   Set `base_url`.
+> - A `base_url` no longer receives `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, or any other key of the
+>   environment, unless it repeats the environment's address. Set `credential`.
+> - An empty credential fails instead of using the environment. Use `Credential.none()` for that.
+> - A `credential` or a `base_url` fails while `ANTHROPIC_CUSTOM_HEADERS` or
+>   `OPENAI_CUSTOM_HEADERS` is set. Move those headers to `extra_headers`.
+
 A spec that cannot be followed — an unknown class, a reference with no resolver, a Bedrock
 credential of the wrong shape, invalid Azure configuration — raises `ModelBuildError` naming
 what is wrong. It is a configuration error, so the message says what would fix it and nothing
@@ -188,9 +253,10 @@ SDK wrapper; the context owns the shared HTTP port. Incremental responses remain
 streamed through that port, with W3C context propagation and response cleanup on
 cancellation. The bridge suppresses pooled cookies and redirects.
 
-The policy supports OpenAI Chat, OpenAI Responses, Ollama, and OpenRouter. Other provider/policy
-combinations fail explicitly with `ModelBuildError`; omitting the policy preserves
-existing provider construction. Ollama retains its native profile and reads only
+The policy supports OpenAI Chat, OpenAI Responses, Ollama, and OpenRouter in full, and
+Anthropic and Bedrock without `http_client`: their SDKs own their transport and take
+`max_retries` and `timeout`. Other provider/policy combinations fail explicitly with
+`ModelBuildError`; omitting the policy preserves existing provider construction. Ollama retains its native profile and reads only
 its own endpoint/credential variables. `connect_timeout` requires a native port.
 An inline transient credential can be supplied with `Credential.api_key(secret)`;
 credential references require the injected resolver. Neither changes environment
@@ -204,6 +270,11 @@ retain the value for intentional credential handling; do not log those values.
 Agent output/tool retries. Pydantic AI per-call `model_settings={"max_retries": 0}`
 can override this default; applications requiring one provider attempt must own
 that setting and set native transport retries to zero as well.
+
+**Bedrock is different.** The Converse adapter ignores the per-call `max_retries` and warns
+about it, and its SDK makes up to five attempts by default. Attempts are fixed when the client
+is built, so ask for them through `ModelClientPolicy(max_retries=0)` or through
+`ModelSpec(settings={"max_retries": 0})`.
 
 ## OpenRouter
 
@@ -256,8 +327,8 @@ require a `CredentialResolver`, as shown in [Build](#build). Missing OpenRouter
 credentials fail rather than falling back to `OPENAI_API_KEY`.
 
 The factory defaults to `OpenRouterModel` and `https://openrouter.ai/api/v1`.
-Set `ModelSpec.base_url` to your intended OpenRouter-compatible endpoint when needed;
-it receives the selected OpenRouter credential. `OPENAI_BASE_URL` does not redirect
+For another OpenRouter-compatible endpoint, set `ModelSpec.base_url` together with the
+credential that belongs to it: `OPENROUTER_API_KEY` is not sent to a `base_url`. `OPENAI_BASE_URL` does not redirect
 OpenRouter requests. `ModelClientPolicy` supports the same retry, timeout, borrowed
 HTTP port, and cleanup behavior described in [Native DI transport and SDK policy](#native-di-transport-and-sdk-policy).
 This policy is applied through `ModelFactory`, not by constructing an agent from a string.
@@ -417,9 +488,8 @@ profile put in its place.
 
 ## Cost
 
-The default resolver chain uses provider-reported cost first, then the framework's
-explicit price table, then the `genai-prices` catalogue. The framework table takes
-precedence for the model IDs it contains. Catalogue coverage and rates can change;
+The default resolver chain uses provider-reported cost first, then the rows a host added to
+`FRAMEWORK_PRICE_TABLE`, then the `genai-prices` catalogue. Catalogue coverage and rates can change;
 an unknown cost must not be interpreted as a free request. See the
 [cost-resolution guide](observability.md) for custom resolvers and strict-cost behavior.
 

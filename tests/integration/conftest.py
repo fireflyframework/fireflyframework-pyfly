@@ -30,6 +30,7 @@ from __future__ import annotations
 import contextlib
 import os
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 from typing import NoReturn
 
@@ -44,6 +45,7 @@ from pyfly.testing import (
     rabbitmq_container,
     redis_container,
 )
+from tests.support.backend_matrix import PG_IMAGE_ENV_VAR
 
 _INTEGRATION_DIR = Path(__file__).resolve().parent
 REQUIRE_DOCKER = os.environ.get("PYFLY_INTEGRATION_REQUIRE_DOCKER") == "1"
@@ -109,7 +111,8 @@ def pg_url() -> Iterator[str]:
     if env:
         yield env
         return
-    container = _started(postgres_container, "Postgres")
+    image = os.environ.get(PG_IMAGE_ENV_VAR)
+    container = _started(partial(postgres_container, image) if image else postgres_container, "Postgres")
     try:
         yield pyfly_config_for(container)["pyfly.data.relational.url"]
     finally:

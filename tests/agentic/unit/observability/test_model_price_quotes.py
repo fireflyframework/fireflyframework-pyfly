@@ -11,7 +11,13 @@ import pytest
 from genai_prices import data_snapshot, types
 
 from pyfly.agentic import observability
-from pyfly.agentic.observability.cost_resolvers import CostContext, UnknownModelCostError, resolve_cost
+from pyfly.agentic.observability.cost_resolvers import (
+    FRAMEWORK_PRICE_TABLE,
+    CostContext,
+    PriceRow,
+    UnknownModelCostError,
+    resolve_cost,
+)
 
 AT = datetime(2026, 10, 31, 12, tzinfo=UTC)
 
@@ -30,9 +36,19 @@ def snapshot(monkeypatch: pytest.MonkeyPatch, prices: Any, **kwargs: Any) -> tup
     return value, model
 
 
-def test_framework_quote_requires_first_party_identity_and_has_exact_decimal_rates() -> None:
-    value = quote("anthropic:claude-opus-5", at=AT)
-    assert value.provider == "anthropic" and value.model == "claude-opus-5"
+def test_the_quote_of_a_claude_model_is_its_own_published_rate() -> None:
+    value = quote("anthropic:claude-opus-5-5", at=AT)
+    assert (value.model, value.source) == ("claude-opus-5-5", "genai_prices")
+    assert (value.input_per_million, value.output_per_million) == (Decimal("4"), Decimal("20"))
+
+
+def test_framework_quote_requires_first_party_identity_and_has_exact_decimal_rates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(FRAMEWORK_PRICE_TABLE, "claude-next-9", PriceRow(5.00, 25.00))
+    assert quote("claude-next-9", provider="google-vertex", at=AT) is None
+    value = quote("anthropic:claude-next-9-20270401", at=AT)
+    assert value.provider == "anthropic" and value.model == "claude-next-9"
     assert value.input_per_million == Decimal("5") and value.output_per_million == Decimal("25")
     assert type(value.input_per_million) is type(value.output_per_million) is Decimal
     assert value.currency == "USD" and value.basis == "text_token_rates"

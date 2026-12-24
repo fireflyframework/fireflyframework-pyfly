@@ -13,6 +13,7 @@ overhead and enabling centralized ordering and URL-pattern matching.
 2. [WebFilter Protocol](#webfilter-protocol)
 3. [OncePerRequestFilter Base Class](#onceperrequestfilter-base-class)
 4. [Built-in Filters](#built-in-filters)
+   - [CorrelationFilter](#correlationfilter)
    - [TransactionIdFilter](#transactionidfilter)
    - [RequestLoggingFilter](#requestloggingfilter)
    - [SecurityHeadersFilter](#securityheadersfilter)
@@ -52,12 +53,12 @@ WebFilterChainMiddleware (pure ASGI middleware)
    +-- SecurityFilter                (@order HIGHEST_PRECEDENCE + 220, opt-in JWT auth)
    +-- OAuth2SessionSecurityFilter   (@order HIGHEST_PRECEDENCE + 225, opt-in)
    +-- FormLoginFilter               (@order HIGHEST_PRECEDENCE + 230, opt-in)
-   +-- IdempotencyWebFilter          (@order HIGHEST_PRECEDENCE + 230, opt-in)
    +-- SwitchUserFilter              (@order HIGHEST_PRECEDENCE + 232, opt-in)
    +-- LogoutFilter                  (@order HIGHEST_PRECEDENCE + 235, opt-in)
    +-- OAuth2ResourceServerFilter    (@order HIGHEST_PRECEDENCE + 250, opt-in)
    +-- SecurityHeadersFilter         (@order HIGHEST_PRECEDENCE + 300)
    +-- HttpSecurityFilter            (@order HIGHEST_PRECEDENCE + 350, opt-in)
+   +-- IdempotencyWebFilter          (@order HIGHEST_PRECEDENCE + 360, opt-in)
    +-- [User WebFilter beans, sorted by @order]
    |
    v
@@ -140,6 +141,28 @@ character, `[seq]` matches character sets.
 ---
 
 ## Built-in Filters
+
+### CorrelationFilter
+
+Stores `X-Correlation-Id`, `X-Request-Id`, `X-Tenant-Id`, `traceparent` and `tracestate` on `request.state` and in
+context variables (`pyfly.observability.get_tenant_id()` and the others), and echoes them in the response. It makes
+up the first two when they are absent.
+
+**The tenant is a claim, not a fact.** Any client can send `X-Tenant-Id`, and nothing checks it: use it to label
+logs, and take the tenant that decides what a caller may see from their credentials. An application that never wants
+the header ignores it:
+
+```yaml
+pyfly:
+  web:
+    correlation:
+      accept-tenant-header: false   # default: true
+```
+
+It is then neither read nor echoed, and `get_tenant_id()` gives `None` unless the application sets the tenant itself
+with `set_tenant_id()`.
+
+**Source:** `src/pyfly/web/adapters/starlette/filters/correlation_filter.py`
 
 ### TransactionIdFilter
 
@@ -352,18 +375,20 @@ Prevents duplicate processing of mutating HTTP requests that carry an
 
 ```python
 class IdempotencyWebFilter(OncePerRequestFilter):
-    __pyfly_order__ = HIGHEST_PRECEDENCE + 230
+    __pyfly_order__ = HIGHEST_PRECEDENCE + 360
     exclude_patterns = ["/actuator/*", "/health", "/ready"]
 
-    def __init__(self, cache: CacheAdapter, ttl_seconds: int = 86400) -> None:
+    def __init__(self, cache: CacheAdapter, ttl_seconds: int = 86400, claim_seconds: int = 300) -> None:
         ...
 
     async def do_filter(self, request, call_next):
         # Safe methods (GET, HEAD, OPTIONS, TRACE): pass through
         # No Idempotency-Key header present: pass through
         # Idempotency-Key present on mutating method:
-        #   cache hit  → replay stored response + Idempotency-Replayed: true
-        #   cache miss → execute handler, cache non-5xx response
+        #   cache hit, same request     → replay stored response + Idempotency-Replayed: true
+        #   cache hit, another request  → 422 IDEMPOTENCY_KEY_REUSED
+        #   another one is running      → 409 IDEMPOTENCY_KEY_IN_PROGRESS
+        #   cache miss → claim the key, execute handler, cache the response (not a 401, 403, 429 or 5xx)
         ...
 ```
 
@@ -373,15 +398,48 @@ class IdempotencyWebFilter(OncePerRequestFilter):
 |---|---|
 | Safe method (`GET`, `HEAD`, `OPTIONS`, `TRACE`) | Pass through — never cached |
 | No `Idempotency-Key` header | Pass through unchanged |
-| Mutating method + key, **cache hit** | Reconstruct and return the stored response immediately with `Idempotency-Replayed: true` header |
-| Mutating method + key, **cache miss** | Execute the handler; cache the response (unless opted-out or 5xx); return the live response |
+| No authenticated caller, and the handler is not marked `@allow_anonymous_idempotency` | Pass through: nothing is stored or replayed. The warning `idempotency_key_ignored` says so once |
+| Mutating method + key, **cache hit**, same query string, `Content-Type` and body | Reconstruct and return the stored response immediately with `Idempotency-Replayed: true` header |
+| Mutating method + key, **cache hit**, another query string, `Content-Type` or body | Refuse with 422 and the code `IDEMPOTENCY_KEY_REUSED`; the handler does not run |
+| Mutating method + key, **another request with it is running** | Refuse with 409, the code `IDEMPOTENCY_KEY_IN_PROGRESS` and `Retry-After`; the handler does not run |
+| Mutating method + key, **cache miss** | Claim the key and execute the handler; cache the response (unless its status is 401, 403, 429 or 5xx); return the live response |
 | Handler annotated with `@disable_idempotency` | Execute the handler; response is **never** stored |
-| Handler returns a 5xx status | Execute the handler; response is **never** stored (retries re-execute the handler) |
-| Streaming / empty response body | Pass through without caching |
+| Handler returns a 401, 403, 429 or 5xx status | Execute the handler; response is **never** stored (retries re-execute the handler) |
+| Streaming response, or an empty body on a status other than 204 and 205 | Pass through without caching |
 
-**Cache key format:** `idem:{METHOD}:{path}:{Idempotency-Key}` — scoped to the
-HTTP method, request path, and the client-supplied key value, so the same key on
-different paths/methods is treated independently.
+**Whose answer a key replays.** A key belongs to the HTTP method, the path, the authenticated user
+(`security_context.user_id`) and the tenant (the principal's `tenant` attribute and the `X-Tenant-Id` of the request),
+so the same key from two people, in two tenants or on two paths is two requests. The filter runs after authentication
+and the URL authorization rules: a request that is not allowed is refused, never replayed.
+
+The filter knows only the callers the security layer authenticated. An endpoint that checks an API key or a header of
+a proxy itself gets every request, and no stored answer. To give such callers idempotency, authenticate them in a
+filter that sets `request.state.security_context`, with an order below `HIGHEST_PRECEDENCE + 360`.
+
+**Two requests at the same instant.** The filter claims the key in the cache before the handler runs, so of a double
+click, or a retry sent before the first answer came, one runs and the other gets 409. The claim is given back when the
+request fails, is refused, is cancelled or streams its answer. When a process dies half way, its claim ends after
+`claim-seconds`, and a retry runs again: set it above the time of your slowest handler. Processes must share the
+cache for this, on Redis or PostgreSQL; the in-memory one protects a single process.
+
+**Anonymous callers.** A public endpoint, such as a sign-up form, can ask for its answers to be replayed to callers
+nobody authenticated:
+
+```python
+from pyfly.web.idempotency import allow_anonymous_idempotency
+
+@post_mapping("/sign-up")
+@allow_anonymous_idempotency
+async def sign_up(self, ...) -> ...:
+    ...
+```
+
+They all look the same to the filter: whoever sends the same key with the same request receives the stored response.
+The clients must use keys nobody can guess, such as a random UUID. Never mark a handler that checks a credential
+itself.
+
+The cache entry's name is a digest, so it shows neither the caller nor the key. To compare requests, the filter reads
+the whole body of a request that carries a key; the handler still receives it.
 
 **Mutating methods subject to idempotency caching:** `POST`, `PUT`, `PATCH`, `DELETE`.
 
@@ -393,6 +451,7 @@ pyfly:
     idempotency:
       enabled: true          # required — filter is inactive by default
       ttl-seconds: 86400     # optional — default 86400 (24 hours)
+      claim-seconds: 300     # optional — the longest a request keeps its key while it runs
   cache:
     enabled: true            # a CacheAdapter bean must be present
 ```
@@ -413,19 +472,29 @@ async def create_payment(self, ...) -> ...:
     ...
 ```
 
-The `@disable_idempotency` decorator sets a sentinel attribute
-(`__pyfly_disable_idempotency__`) on the handler function. After routing, the
-filter inspects `request.scope["endpoint"]` for this attribute; if present the
-response is passed through and **not** written to the cache.
+Both decorators set a sentinel attribute on the handler function, which the filter reads from the route that matches
+the request. `@disable_idempotency` wins when a handler has both.
 
 **Preserved response headers on replay:** `content-type`, `cache-control`,
 `etag`, `last-modified`, `location`, `x-request-id`, `x-correlation-id`,
 `x-transaction-id`. Transport-level headers (`transfer-encoding`,
 `content-length`) are intentionally excluded.
 
+**Upgrading to 26.12.01.** A key used to belong to the method and path alone, so two callers that chose the same key
+shared one response, and the filter answered before the OAuth2 resource server and the authorization rules had run.
+
+- Requests of callers the security layer did not authenticate are no longer stored or replayed. Authenticate them in a
+  filter, or mark the public endpoints with `@allow_anonymous_idempotency`.
+- Responses stored before the upgrade do not say whose they are and are not replayed: a request retried across the
+  upgrade runs again, once.
+- A client that reuses a key for a different request now gets 422 instead of the earlier response.
+- `@disable_idempotency` on a controller method now works; it had no effect there.
+- Two requests with one key at the same instant used to run both. The second one now gets 409: a client that retries
+  before the first answer must treat it as "try again later".
+
 **Source:**
 - `src/pyfly/web/adapters/starlette/filters/idempotency_filter.py`
-- `src/pyfly/web/idempotency.py` (`disable_idempotency` decorator)
+- `src/pyfly/web/idempotency.py` (`disable_idempotency` and `allow_anonymous_idempotency` decorators)
 - `src/pyfly/web/idempotency_auto_configuration.py`
 
 ---
@@ -443,12 +512,12 @@ from pyfly.container.ordering import order, HIGHEST_PRECEDENCE
 # CorrelationFilter:             HIGHEST_PRECEDENCE + 50    (W3C/correlation headers)
 # TransactionIdFilter:           HIGHEST_PRECEDENCE + 100
 # RequestLoggingFilter:          HIGHEST_PRECEDENCE + 200
+# CsrfFilter:                    HIGHEST_PRECEDENCE + 210   (on by default)
 # SecurityFilter:                HIGHEST_PRECEDENCE + 220   (opt-in, JWT authentication)
 # OAuth2SessionSecurityFilter:   HIGHEST_PRECEDENCE + 225   (opt-in)
-# IdempotencyWebFilter:          HIGHEST_PRECEDENCE + 230   (opt-in)
 # SecurityHeadersFilter:         HIGHEST_PRECEDENCE + 300
 # HttpSecurityFilter:            HIGHEST_PRECEDENCE + 350   (opt-in)
-# CsrfFilter:                    -50                        (opt-in)
+# IdempotencyWebFilter:          HIGHEST_PRECEDENCE + 360   (opt-in)
 
 # User filters default to order 0 (run after built-ins)
 
@@ -672,12 +741,12 @@ RequestContextFilter          (HIGHEST_PRECEDENCE)
 CorrelationFilter             (HIGHEST_PRECEDENCE + 50)
 TransactionIdFilter           (HIGHEST_PRECEDENCE + 100)
 RequestLoggingFilter          (HIGHEST_PRECEDENCE + 200)
+CsrfFilter                    (HIGHEST_PRECEDENCE + 210)
 SecurityFilter                (HIGHEST_PRECEDENCE + 220)   [if registered]
 OAuth2SessionSecurityFilter   (HIGHEST_PRECEDENCE + 225)   [if registered]
-IdempotencyWebFilter          (HIGHEST_PRECEDENCE + 230)   [if pyfly.web.idempotency.enabled=true]
 SecurityHeadersFilter         (HIGHEST_PRECEDENCE + 300)
 HttpSecurityFilter            (HIGHEST_PRECEDENCE + 350)   [if registered]
-CsrfFilter                    (-50)                        [if registered]
+IdempotencyWebFilter          (HIGHEST_PRECEDENCE + 360)   [if pyfly.web.idempotency.enabled=true]
 TenantFilter                  (10)
 RequestTimingFilter           (50)
 ```

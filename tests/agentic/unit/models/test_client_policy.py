@@ -198,7 +198,7 @@ async def test_default_di_factory_without_credential_resolver_refuses_references
         await context.stop()
 
 
-@pytest.mark.parametrize("provider", ["anthropic", "bedrock", "google", "azure"])
+@pytest.mark.parametrize("provider", ["google", "azure", "mistral"])
 async def test_unsupported_provider_client_policy_fails_explicitly(provider):
     factory = ModelFactory(client_policy=ModelClientPolicy(max_retries=0))
     with pytest.raises(ModelBuildError, match="client policy"):

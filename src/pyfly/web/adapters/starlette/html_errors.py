@@ -27,6 +27,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from pyfly.web.adapters.starlette.branded_pages import branding_context
+from pyfly.web.adapters.starlette.route_matching import matched_endpoints
 from pyfly.web.templating.config import HtmlErrorProperties
 from pyfly.web.templating.ports import TemplateNotFoundError
 from pyfly.web.urls import reverse, static_url
@@ -192,43 +193,40 @@ async def render_html_error(
     return HTMLResponse(body, status_code=status, headers=response_headers)
 
 
+def install_problem_documents(app: Any) -> None:
+    """Answer an unknown route or method with a problem document too, when the application's errors are ones:
+    otherwise the framework underneath answers those itself, in a format of its own."""
+    if getattr(app.state, "pyfly_problem_details", False):
+        app.add_exception_handler(HTTPException, http_exception_handler)
+
+
 async def http_exception_handler(request: Request, exc: HTTPException) -> Response:
     rendered = await render_html_error(
         request, exc.status_code, str(exc.detail), headers=dict(exc.headers or {}), exception=exc
     )
     if rendered is not None:
         return rendered
+    if getattr(request.app.state, "pyfly_problem_details", False):
+        from pyfly.web.adapters.starlette.errors import error_response
+
+        code = HTTPStatus(exc.status_code).name if exc.status_code in HTTPStatus._value2member_map_ else "HTTP_ERROR"
+        problem = error_response(request, exc.status_code, str(exc.detail), code=code)
+        problem.headers.update(exc.headers or {})
+        return problem
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
 
 
 async def render_filter_error(request: Request, response: Response) -> Response:
     """Negotiate security rejections before controller dispatch has run."""
-    from starlette.routing import Match
-
     if "app" not in request.scope:
         return response
     properties = getattr(request.app.state, "pyfly_html_errors", None)
     if properties is None or not properties.html_enabled:
         return response
-    routes = getattr(getattr(request.app, "router", None), "routes", [])
-    scope = request.scope
-    while routes:
-        matched = False
-        for route in routes:
-            match, child = route.matches(scope)
-            if match == Match.FULL:
-                endpoint = child.get("endpoint")
-                owner = getattr(endpoint, "__self__", None)
-                if getattr(endpoint, "__pyfly_rest_controller__", False) or getattr(
-                    owner, "__pyfly_rest_controller__", False
-                ):
-                    request.state.pyfly_rest_controller = True
-                scope = {**scope, **child}
-                routes = getattr(route, "routes", [])
-                matched = True
-                break
-        if not matched:
-            break
+    for endpoint in matched_endpoints(request):
+        owner = getattr(endpoint, "__self__", None)
+        if getattr(endpoint, "__pyfly_rest_controller__", False) or getattr(owner, "__pyfly_rest_controller__", False):
+            request.state.pyfly_rest_controller = True
     rendered = await render_html_error(request, response.status_code, HTTPStatus(response.status_code).phrase)
     if rendered is None:
         return response

@@ -26,6 +26,7 @@ from pyfly.config.properties.logging import LoggingProperties
 from pyfly.core.config import Config
 from pyfly.logging.config_loader import apply_external_config
 from pyfly.logging.handlers import build_file_handler
+from pyfly.logging.names import warn_of_unknown_names
 from pyfly.logging.redaction.engine import build_redactor
 from pyfly.logging.redaction.processor import make_structlog_redactor
 from pyfly.logging.redaction.stream import install_stream_redaction
@@ -128,6 +129,7 @@ class StructlogAdapter:
         for name, level in props.level.items():
             if name != "root":
                 self.set_level(name, str(level))
+        warn_of_unknown_names(props)
 
         if self._restore_streams is not None:
             self._restore_streams()

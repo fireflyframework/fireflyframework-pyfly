@@ -31,7 +31,7 @@ from pyfly.web.adapters.starlette.filters.idempotency_filter import (
     IDEMPOTENCY_REPLAYED_HEADER,
     IdempotencyWebFilter,
 )
-from pyfly.web.idempotency import disable_idempotency
+from pyfly.web.idempotency import allow_anonymous_idempotency, disable_idempotency
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -45,6 +45,7 @@ def _reset_count() -> None:
     _handler_call_count = 0
 
 
+@allow_anonymous_idempotency
 async def _post_handler(request: Request) -> JSONResponse:
     global _handler_call_count
     _handler_call_count += 1
@@ -57,6 +58,7 @@ async def _get_handler(request: Request) -> JSONResponse:
     return JSONResponse({"count": _handler_call_count}, status_code=200)
 
 
+@allow_anonymous_idempotency
 @disable_idempotency
 async def _disabled_handler(request: Request) -> JSONResponse:
     global _handler_call_count
@@ -226,6 +228,7 @@ class TestIdempotencyWebFilter:
     def test_mutating_methods_are_cached(self, method: str) -> None:
         """PUT, PATCH, and DELETE are mutating and should also be cached."""
 
+        @allow_anonymous_idempotency
         async def _generic_handler(request: Request) -> JSONResponse:
             global _handler_call_count
             _handler_call_count += 1
@@ -258,6 +261,7 @@ class TestIdempotencyWebFilter:
         """A 500 response must NOT be stored; a second identical-key call re-executes."""
         call_log: list[int] = []
 
+        @allow_anonymous_idempotency
         async def _flaky_handler(request: Request) -> JSONResponse:
             call_log.append(len(call_log) + 1)
             if len(call_log) == 1:

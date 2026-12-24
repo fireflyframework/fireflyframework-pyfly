@@ -79,7 +79,7 @@ def _build_mime(provider, message):  # noqa: ANN001, ANN202
 
 
 @pytest.mark.asyncio
-async def test_sms_service_converts_error_to_failed_result() -> None:
+async def test_sms_service_converts_an_error_to_a_result_that_is_not_sent_again() -> None:
     class _BoomProvider:
         name = "boom"
 
@@ -88,6 +88,6 @@ async def test_sms_service_converts_error_to_failed_result() -> None:
 
     service = DefaultSmsService(provider=_BoomProvider())  # type: ignore[arg-type]
     result = await service.send(SmsMessage(to="+15551234567", body="hi"))
-    assert result.status == EmailStatus.FAILED  # audit #36
-    assert result.error == "NOTIFICATION_PROVIDER_ERROR"
+    assert result.status == EmailStatus.UNKNOWN  # the provider may have taken it before it failed
+    assert result.error == "SMS_SEND_OUTCOME_UNKNOWN"
     assert "provider down" not in (result.error or "")

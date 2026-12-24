@@ -71,9 +71,12 @@ Esa orden crea una carpeta `lumen/`, un `pyproject.toml`, un `pyfly.yaml` y un �
 ```bash
 mkdir lumen && cd lumen
 uv init --package --name lumen
-uv add "pyfly[cli,web,data-relational]" "pydantic>=2.5"
+uv add "pyfly[cli,web,data-relational] @ https://github.com/fireflyframework/fireflyframework-pyfly/releases/download/v26.12.01/pyfly-26.12.1-py3-none-any.whl"
+uv add "pydantic>=2.5"
 uv add --dev "pytest>=8" "pytest-asyncio>=0.24" "httpx>=0.27"
 ```
+
+PyFly se publica como [release de GitHub](https://github.com/fireflyframework/fireflyframework-pyfly/releases), así que la primera orden nombra su wheel: el paquete llamado `pyfly` en PyPI es otro proyecto. Más adelante, `uv add "pyfly[cache]"` conserva ese origen y le añade un extra.
 
 Los tres extras de PyFly que acabas de añadir se corresponden con las tres cosas que Lumen necesita: `cli` aporta la propia orden `pyfly`, `web` aporta el servidor ASGI y `data-relational` aporta SQLAlchemy 2 (async) más `aiosqlite` para que podamos persistir en un archivo SQLite sin ninguna base de datos externa que instalar.
 

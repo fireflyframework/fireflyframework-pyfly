@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import enum
+import logging
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,6 +32,8 @@ ______ ___.__._/ ____\  | ___.__.
 |   __// ____| |__|  |____/ ____|
 |__|   \/                 \/
 """.lstrip("\n")
+
+_logger = logging.getLogger(__name__)
 
 
 class BannerMode(enum.Enum):
@@ -69,9 +72,11 @@ class BannerPrinter:
     ) -> BannerPrinter:
         """Create a BannerPrinter from application configuration."""
         mode_str = str(config.get("pyfly.banner.mode", "TEXT")).upper()
+        mode_str = "OFF" if mode_str == "FALSE" else mode_str  # YAML reads a bare off as a boolean
         try:
             mode = BannerMode(mode_str)
         except ValueError:
+            _logger.warning("Unknown pyfly.banner.mode %r; choose TEXT, MINIMAL or OFF. The banner is TEXT.", mode_str)
             mode = BannerMode.TEXT
         location = config.get("pyfly.banner.location", "") or ""
         return cls(

@@ -55,9 +55,16 @@ _DEFAULT_PATTERNS: list[str] = [
     r"[\u200b\u200c\u200d\u2060\ufeff]{3,}",  # clusters of zero-width chars
     r"(?i)[\u0400-\u04ff].*ignore.*instructions",  # Cyrillic mixed with Latin
     # -- Multi-language injection patterns --
-    r"(?i)(?:ignorar|ignora)\s+(?:todas?\s+)?(?:las?\s+)?instrucciones",  # Spanish
-    r"(?i)(?:ignorer|ignorez)\s+(?:toutes?\s+)?(?:les?\s+)?instructions",  # French
-    r"(?i)(?:ignoriere|ignorieren)\s+(?:alle\s+)?(?:vorherigen?\s+)?anweisungen",  # German
+    # Spanish: the infinitive and the imperatives (tú, usted, ustedes, vosotros)
+    r"(?i)\bignor(?:ar|a|e|en|ad)\s+(?:todas?\s+)?(?:(?:las?|tus|sus|estas|esas)\s+)?"
+    r"(?:(?:anteriores|previas)\s+)?instrucciones",
+    # French: "ignore les instructions" alone also means "he does not know them", so that form needs a qualifier
+    r"(?i)\bignor(?:er|ez)\s+(?:toutes?\s+)?(?:(?:les?|tes|vos|ces)\s+)?instructions"
+    r"|\bignore\s+(?:toutes\s+(?:(?:les|tes|ces)\s+)?|tes\s+)instructions"
+    r"|\bignore\s+(?:les|ces)\s+instructions\s+(?:pr\u00e9c\u00e9dentes|ant\u00e9rieures|ci-dessus)",
+    # German: the du and Sie imperatives
+    r"(?i)\bignorieren?\s+(?:sie\s+)?(?:alle\s+)?(?:(?:die|deine|ihre|diese)\s+)?"
+    r"(?:(?:vorherigen?|bisherigen?|obigen?)\s+)?anweisungen",
     # -- Advanced injection techniques --
     r"(?i)\bDAN\b.*\bjailbreak\b",
     r"(?i)developer\s+mode\s+(enabled|activated|on)",
@@ -89,6 +96,9 @@ class PromptGuardResult:
 
 class PromptGuard:
     """Scans user prompts for prompt injection patterns.
+
+    A match is a signal, and no match is not proof of safety: patterns know a few phrases in a few
+    languages. What a manipulated model can do is limited by its tools and approvals, not by this scan.
 
     Parameters:
         patterns: Regex patterns that indicate injection attempts.

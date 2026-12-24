@@ -73,10 +73,11 @@ try:
 except ImportError:
     WebFilter = object  # type: ignore[misc,assignment]
 
+import logging
 from collections.abc import Sequence
 from typing import Any
 
-from pyfly.config.auto import AutoConfiguration
+from pyfly.config.auto import AutoConfiguration, unknown_provider
 from pyfly.container.bean import bean
 from pyfly.container.container import Container
 from pyfly.container.exceptions import NoSuchBeanError, NoUniqueBeanError
@@ -92,6 +93,9 @@ from pyfly.kernel.exceptions import SecurityException
 # The built-in placeholder secret shipped in defaults. Signing tokens with it
 # would let anyone who knows the (public) framework default forge tokens, so the
 # composition root refuses to start when it is left in place.
+_logger = logging.getLogger(__name__)
+
+
 _PLACEHOLDER_SECRET = "change-me-in-production"
 # Minimum HMAC key length for the HS family (RFC 7518 §3.2: a key of the same
 # size as the hash output — 256 bits / 32 bytes — for HS256).
@@ -509,6 +513,15 @@ class OAuth2AuthorizationServerAutoConfiguration:
                 registry, config, "pyfly.security.oauth2.token-store", name="oauth2-token-store"
             )
             return PostgresTokenStore(datasource, create_table=creates_tables(registry.properties.ddl_auto))
+        key = "pyfly.security.oauth2.token-store.provider"
+        if provider == "redis":
+            _logger.warning(
+                "%s=redis but redis.asyncio is not installed: tokens are kept in this process's memory, and a token "
+                "revoked here stays valid in the other instances",
+                key,
+            )
+        elif provider not in ("memory", "in-memory"):
+            raise unknown_provider(key, provider, "memory", "redis", "postgres")
         return InMemoryTokenStore()
 
 

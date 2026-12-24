@@ -50,6 +50,7 @@ from pyfly.kernel.exceptions import (
     UnauthorizedException,
     UnsupportedMediaTypeException,
     ValidationException,
+    underlying_error,
 )
 
 
@@ -141,12 +142,28 @@ def _reason_phrase(status: int) -> str:
         return "Error"
 
 
-def _problem_details_enabled(request: Request) -> bool:
-    """Whether RFC 7807 responses are enabled (``request.app`` raises if absent)."""
+def _state_flag(request: Request, name: str, default: bool) -> bool:
+    """A flag ``create_app`` keeps on ``app.state`` (``request.app`` raises if absent)."""
     try:
-        return bool(getattr(request.app.state, "pyfly_problem_details", False))
+        return bool(getattr(request.app.state, name, default))
     except (KeyError, AttributeError):
-        return False
+        return default
+
+
+def _problem_details_enabled(request: Request) -> bool:
+    """Whether RFC 7807 responses are enabled."""
+    return _state_flag(request, "pyfly_problem_details", False)
+
+
+def _without_inputs(context: Any) -> Any:
+    """*context* without the rejected value of each of its ``errors``."""
+    if not isinstance(context, dict) or not isinstance(context.get("errors"), list):
+        return context
+    errors = [
+        {name: value for name, value in error.items() if name != "input"} if isinstance(error, dict) else error
+        for error in context["errors"]
+    ]
+    return {**context, "errors": errors}
 
 
 async def global_exception_handler(request: Request, exc: Exception) -> Response:
@@ -156,9 +173,10 @@ async def global_exception_handler(request: Request, exc: Exception) -> Response
     ``pyfly.web.problem-details.enabled`` is set, emits RFC 7807
     ``application/problem+json`` instead (Spring Boot 3 parity).
     """
-    transaction_id = getattr(request.state, "transaction_id", str(uuid.uuid4()))
-    timestamp = datetime.now(UTC).isoformat()
     original_exception = exc
+    # An error that went through the command or query bus is answered as the error the handler raised.
+    cause = underlying_error(exc)
+    exc = cause if isinstance(cause, Exception) else exc
 
     # Translate known library exceptions (Pydantic, JSON, timeout, user-registered)
     # into the appropriate PyFly exception before deciding the status (audit #202).
@@ -169,9 +187,15 @@ async def global_exception_handler(request: Request, exc: Exception) -> Response
 
     if isinstance(exc, PyFlyException):
         status = _get_status_code(exc)
-        message = str(exc)
+        message = exc.public_message or str(exc)
         code = exc.code or type(exc).__name__
-        context = _json_safe(exc.context) if exc.context else None
+        from pyfly.web.converters import may_show_inputs
+
+        context = _json_safe(exc.context) if exc.context and exc.public_message is None else None
+        if isinstance(exc, ValidationException) and not (
+            _state_flag(request, "pyfly_validation_include_input", True) and may_show_inputs(exc)
+        ):
+            context = _without_inputs(context)
     else:
         status = 500
         message = "Internal server error"
@@ -183,7 +207,14 @@ async def global_exception_handler(request: Request, exc: Exception) -> Response
     html_response = await render_html_error(request, status, message, exception=original_exception)
     if html_response is not None:
         return html_response
+    return error_response(request, status, message, code=code, context=context)
 
+
+def error_response(request: Request, status: int, message: str, *, code: str, context: Any = None) -> JSONResponse:
+    """The body every error of the application has: the ``{"error": {...}}`` envelope, or an RFC 7807 problem
+    document with ``pyfly.web.problem-details.enabled``. Filters that answer a request themselves use it too."""
+    transaction_id = getattr(request.state, "transaction_id", str(uuid.uuid4()))
+    timestamp = datetime.now(UTC).isoformat()
     if _problem_details_enabled(request):
         # RFC 7807 problem+json (extension members: code/transactionId/timestamp/context).
         problem: dict[str, Any] = {

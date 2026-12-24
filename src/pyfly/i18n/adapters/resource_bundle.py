@@ -19,6 +19,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from pyfly.i18n.locale import wider_locales
+
 
 class ResourceBundleMessageSource:
     """Resolves messages from locale-specific YAML or JSON resource files.
@@ -44,6 +46,7 @@ class ResourceBundleMessageSource:
         self._base_path = Path(base_path)
         self._default_locale = default_locale
         self._cache: dict[str, dict[str, str]] = {}
+        self._files: dict[str, Path] | None = None
 
     # ------------------------------------------------------------------
     # Public API (MessageSource protocol)
@@ -57,21 +60,15 @@ class ResourceBundleMessageSource:
     ) -> str:
         """Resolve *code* for *locale*, substituting positional *args*.
 
-        Falls back to the default locale when *code* is missing in the
-        requested locale.  Raises ``KeyError`` when the code cannot be
-        found in either locale.
+        Looks in the wider locales when *code* is missing in the requested one
+        (``ca-ES-valencia``, ``ca-ES``, ``ca``), then in the default locale and
+        its wider ones.  Raises ``KeyError`` when none has it.
         """
-        bundle = self._load_bundle(locale)
-        template = bundle.get(code)
-
-        if template is None and locale != self._default_locale:
-            bundle = self._load_bundle(self._default_locale)
-            template = bundle.get(code)
-
-        if template is None:
-            raise KeyError(f"No message found for code '{code}' in locale '{locale}'")
-
-        return self._substitute(template, args)
+        for candidate in (*wider_locales(locale), *wider_locales(self._default_locale)):
+            template = self._load_bundle(candidate).get(code)
+            if template is not None:
+                return self._substitute(template, args)
+        raise KeyError(f"No message found for code '{code}' in locale '{locale}'")
 
     def get_message_or_default(
         self,
@@ -91,25 +88,24 @@ class ResourceBundleMessageSource:
     # ------------------------------------------------------------------
 
     def _load_bundle(self, locale: str) -> dict[str, str]:
-        """Load and cache the message bundle for *locale*."""
-        if locale in self._cache:
-            return self._cache[locale]
+        """The messages of *locale* alone, loaded once; the case of the tag and ``_`` for ``-`` do not matter."""
+        key = locale.replace("_", "-").lower()
+        if key not in self._bundle_files():
+            return {}  # not kept: a request may ask for any locale
+        if key not in self._cache:
+            path = self._bundle_files()[key]
+            self._cache[key] = self._load_json(path) if path.suffix == ".json" else self._load_yaml(path)
+        return self._cache[key]
 
-        messages: dict[str, str] = {}
-
-        yaml_path = self._base_path / f"messages_{locale}.yaml"
-        yml_path = self._base_path / f"messages_{locale}.yml"
-        json_path = self._base_path / f"messages_{locale}.json"
-
-        if yaml_path.is_file():
-            messages = self._load_yaml(yaml_path)
-        elif yml_path.is_file():
-            messages = self._load_yaml(yml_path)
-        elif json_path.is_file():
-            messages = self._load_json(json_path)
-
-        self._cache[locale] = messages
-        return messages
+    def _bundle_files(self) -> dict[str, Path]:
+        """The file of each locale under the base path, found once: YAML before ``.yml`` before JSON."""
+        if self._files is None:
+            self._files = {
+                path.stem.removeprefix("messages_").replace("_", "-").lower(): path
+                for suffix in (".json", ".yml", ".yaml")  # the last one wins
+                for path in sorted(self._base_path.glob(f"messages_*{suffix}"))
+            }
+        return self._files
 
     @staticmethod
     def _load_yaml(path: Path) -> dict[str, str]:

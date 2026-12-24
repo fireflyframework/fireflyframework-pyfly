@@ -38,8 +38,6 @@ from starlette.types import Receive, Scope, Send
 from pyfly.web.adapters.starlette.resolver import ParameterResolver
 from pyfly.web.sse.response import SSE_HEADERS, SseEvent, format_sse_event
 
-_CONTROLLER_STEREOTYPES = ("rest_controller", "controller")
-
 
 @dataclass
 class _SourceLifecycle:
@@ -224,10 +222,9 @@ class SSERegistrar:
         """
         routes: list[Route] = []
 
-        for cls, _reg in ctx.container._registrations.items():
-            if getattr(cls, "__pyfly_stereotype__", "") not in _CONTROLLER_STEREOTYPES:
-                continue
+        from pyfly.web.adapters.starlette.controller import controllers, serves_controller
 
+        for cls in controllers(ctx):
             base_path = getattr(cls, "__pyfly_request_mapping__", "")
 
             for attr_name in dir(cls):
@@ -240,7 +237,7 @@ class SSERegistrar:
                     continue
 
                 full_path = base_path + sse_mapping["path"]
-                handler = self._make_lazy_handler(ctx, cls, attr_name)
+                handler = serves_controller(self._make_lazy_handler(ctx, cls, attr_name), cls)
                 routes.append(Route(full_path, handler, methods=["GET"]))
 
         return routes

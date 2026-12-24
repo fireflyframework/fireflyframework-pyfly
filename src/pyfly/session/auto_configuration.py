@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from pyfly.config.auto import AutoConfiguration
+from pyfly.config.auto import AutoConfiguration, chosen_name
 from pyfly.container.bean import bean
 from pyfly.container.container import Container
 from pyfly.context.conditions import (
@@ -121,7 +121,13 @@ class SessionConcurrencyAutoConfiguration:
 
         policy = ConcurrencyControlPolicy(
             max_sessions=int(config.get("pyfly.session.concurrency.max-sessions", -1)),
-            strategy=str(config.get("pyfly.session.concurrency.strategy", "evict-oldest")),
+            strategy=chosen_name(
+                config,
+                "pyfly.session.concurrency.strategy",
+                "evict-oldest",
+                "reject-new",
+                aliases={"evict_oldest": "evict-oldest", "reject_new": "reject-new"},
+            ),
         )
         # Registry backend: 'memory' (default, single-instance), 'redis' (cross-process), or
         # 'postgres' (durable + cross-process, no Redis needed, on any SQL backend). The Redis client /

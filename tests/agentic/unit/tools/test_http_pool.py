@@ -77,14 +77,17 @@ class TestHttpConnectionPooling:
     @pytest.mark.skipif(not HTTPX_AVAILABLE, reason="httpx not installed")
     async def test_request_with_body_and_headers(self):
         """Test that request body and headers are properly passed."""
-        tool = HttpTool(use_pool=True, default_headers={"X-Default": "value"})
+        tool = HttpTool(
+            use_pool=True, default_headers={"X-Default": "value"}, default_header_origins=["api.example.com"]
+        )
 
         mock_response = Mock()
         mock_response.status_code = 201
         mock_response.headers = {}
         mock_response.text = "Created"
+        mock_response.next_request = None
 
-        with patch.object(tool._client, "request", new_callable=AsyncMock) as mock_request:
+        with patch.object(tool._client, "send", new_callable=AsyncMock) as mock_request:
             mock_request.return_value = mock_response
 
             result = await tool._execute(
@@ -97,10 +100,10 @@ class TestHttpConnectionPooling:
             assert result["status"] == 201
 
             # Verify body and headers
-            call_kwargs = mock_request.call_args.kwargs
-            assert call_kwargs["content"] == b'{"name": "test"}'
-            assert "X-Default" in call_kwargs["headers"]
-            assert "Content-Type" in call_kwargs["headers"]
+            sent = mock_request.call_args.args[0]
+            assert sent.content == b'{"name": "test"}'
+            assert sent.headers["X-Default"] == "value"
+            assert sent.headers["Content-Type"] == "application/json"
 
         await tool.close()
 

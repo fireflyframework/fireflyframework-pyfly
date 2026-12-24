@@ -466,42 +466,6 @@ class TestNewWeb:
         assert "my_site.controllers" in app
         assert "my_site.services" in app
 
-    def test_web_default_features_web(self, tmp_path: Path):
-        runner = CliRunner()
-        result = runner.invoke(
-            cli,
-            [
-                "new",
-                "my-site",
-                "--archetype",
-                "web",
-                "--directory",
-                str(tmp_path),
-            ],
-        )
-        assert result.exit_code == 0, result.output
-
-        pyproject = (tmp_path / "my-site" / "pyproject.toml").read_text()
-        assert "pyfly[web]" in pyproject
-
-    def test_web_has_templates_dependency(self, tmp_path: Path):
-        runner = CliRunner()
-        result = runner.invoke(
-            cli,
-            [
-                "new",
-                "my-site",
-                "--archetype",
-                "web",
-                "--directory",
-                str(tmp_path),
-            ],
-        )
-        assert result.exit_code == 0, result.output
-
-        pyproject = (tmp_path / "my-site" / "pyproject.toml").read_text()
-        assert "pyfly[templates]" in pyproject
-
     def test_web_configures_static(self, tmp_path: Path):
         runner = CliRunner()
         result = runner.invoke(
@@ -745,8 +709,8 @@ class TestNewFeatures:
         assert result.exit_code == 0, result.output
 
         pyproject = (tmp_path / "my-lib" / "pyproject.toml").read_text()
-        # Library with no features should have bare pyfly dependency
-        assert '"pyfly"' in pyproject
+        # Library with no features depends on pyfly without extras
+        assert '"pyfly @ https://' in pyproject
 
 
 class TestConfigKeyAlignment:

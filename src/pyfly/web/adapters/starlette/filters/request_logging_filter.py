@@ -23,6 +23,7 @@ from starlette.responses import Response
 
 from pyfly.container.ordering import HIGHEST_PRECEDENCE, order
 from pyfly.logging import get_logger
+from pyfly.web.converters import error_text
 from pyfly.web.filters import OncePerRequestFilter
 from pyfly.web.ports.filter import CallNext
 
@@ -54,7 +55,7 @@ class RequestLoggingFilter(OncePerRequestFilter):
                 path=request.url.path,
                 duration_ms=round(duration_ms, 2),
                 transaction_id=tx_id,
-                error=str(exc),
+                error=error_text(exc),
                 error_type=type(exc).__name__,
             )
             raise

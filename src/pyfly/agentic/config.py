@@ -160,7 +160,8 @@ class AgenticConfig(BaseModel):
 
     budget_limit_usd: float | None = None
     """Hard budget limit in USD. When exceeded, a ``BudgetExceededError`` is
-    raised (it is a hard gate, not a warning).
+    raised (it is a hard gate, not a warning). The total belongs to one process:
+    each worker counts its own spend and a restart starts from zero.
 
     The gate enforces only over models that can be **priced** — a model
     ``genai-prices`` cannot price contributes $0 and is not counted. For

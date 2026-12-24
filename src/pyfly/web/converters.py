@@ -28,11 +28,13 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ValidationError
 
+from pyfly.container.ordering import get_order
 from pyfly.kernel.exceptions import (
     InvalidRequestException,
     OperationTimeoutException,
     PyFlyException,
     ValidationException,
+    underlying_error,
 )
 
 if TYPE_CHECKING:
@@ -57,29 +59,64 @@ class ExceptionConverterService:
     def __init__(self, converters: list[ExceptionConverter]) -> None:
         self._converters = converters
 
+    def converter_for(self, exc: Exception) -> ExceptionConverter | None:
+        """The converter that answers *exc*: the first one that can."""
+        return next((converter for converter in self._converters if converter.can_handle(exc)), None)
+
     def convert(self, exc: Exception) -> PyFlyException | None:
         """Convert an exception, returning None if no converter matches."""
-        for converter in self._converters:
-            if converter.can_handle(exc):
-                return converter.convert(exc)
-        return None
+        converter = self.converter_for(exc)
+        return None if converter is None else converter.convert(exc)
+
+
+def validation_detail(error: ValidationError) -> str:
+    """What *error* says, field by field, without the values: fit for a message or a log line."""
+    return "; ".join(f"{'.'.join(str(loc) for loc in item['loc'])}: {item['msg']}" for item in error.errors())
+
+
+def error_text(exc: BaseException) -> str:
+    """The text of *exc* for a log line. ``str()`` of a Pydantic error, or of a bus's wrapper around one, shows the
+    rejected values; this does not."""
+    cause = underlying_error(exc)
+    return f"Validation failed: {validation_detail(cause)}" if isinstance(cause, ValidationError) else str(exc)
+
+
+#: Marks a validation error whose rejected values the caller sent.
+_FROM_CALLER = "__pyfly_input_from_caller__"
+
+
+def validation_exception(error: ValidationError, *, include_input: bool) -> ValidationException:
+    """*error* as the exception the web layer answers with 422. With *include_input* each entry of
+    ``context["errors"]`` shows the value it rejects, which is only right for a value the caller sent."""
+    exception = ValidationException(
+        f"Validation failed: {validation_detail(error)}",
+        code="VALIDATION_ERROR",
+        context={"errors": error.errors(include_input=include_input)},
+    )
+    if include_input:
+        setattr(exception, _FROM_CALLER, True)
+    return exception
+
+
+def may_show_inputs(error: ValidationException) -> bool:
+    """Whether the response may repeat the rejected values in *error*. Those of a Pydantic error may, only when the
+    resolver found them in the request: ``validate_model()`` in a handler may have read them from a store. An error
+    the application wrote itself is its own business."""
+    return getattr(error, _FROM_CALLER, False) or not isinstance(error.__cause__, ValidationError)
 
 
 class PydanticExceptionConverter:
-    """Converts Pydantic ValidationError to PyFly ValidationException."""
+    """Converts Pydantic ValidationError to PyFly ValidationException.
+
+    The error may come from anything the handler validated, such as a row of a store or another service's answer, so
+    it does not show the rejected values."""
 
     def can_handle(self, exc: Exception) -> bool:
         return isinstance(exc, ValidationError)
 
     def convert(self, exc: Exception) -> PyFlyException:
         assert isinstance(exc, ValidationError)
-        errors = exc.errors()
-        detail = "; ".join(f"{'.'.join(str(loc) for loc in e['loc'])}: {e['msg']}" for e in errors)
-        return ValidationException(
-            f"Validation failed: {detail}",
-            code="VALIDATION_ERROR",
-            context={"errors": errors},
-        )
+        return validation_exception(exc, include_input=False)
 
 
 class JSONExceptionConverter:
@@ -171,6 +208,9 @@ class HttpxExceptionConverter:
       ``RemoteProtocolError``, etc.) →
       :class:`~pyfly.kernel.exceptions.BadGatewayException` (HTTP **502**).
 
+    The text of the error is left out, because it holds the address of the call: an internal system, and whatever
+    its path and query carry. The request log has it.
+
     Lazy-imports httpx so this converter is a no-op without the library.
     """
 
@@ -189,19 +229,13 @@ class HttpxExceptionConverter:
             if isinstance(exc, httpx.TimeoutException):
                 from pyfly.kernel.exceptions import GatewayTimeoutException  # noqa: PLC0415
 
-                return GatewayTimeoutException(
-                    f"Upstream service timed out: {exc}",
-                    code="GATEWAY_TIMEOUT",
-                )
+                return GatewayTimeoutException("Upstream service timed out", code="GATEWAY_TIMEOUT")
         except ImportError:
             pass
 
         from pyfly.kernel.exceptions import BadGatewayException  # noqa: PLC0415
 
-        return BadGatewayException(
-            f"Upstream service error: {exc}",
-            code="BAD_GATEWAY",
-        )
+        return BadGatewayException("Upstream service error", code="BAD_GATEWAY")
 
 
 class CircuitBreakerExceptionConverter:
@@ -231,9 +265,8 @@ def default_exception_converters() -> list[ExceptionConverter]:
     """The built-in converter chain consulted for non-PyFly exceptions.
 
     Mirrors Spring's registered ``*ExceptionConverter`` chain (validation, JSON,
-    timeout, persistence). Users can contribute additional converters as beans implementing
-    :class:`ExceptionConverter`; they are appended via
-    :func:`build_exception_converter_service`.
+    timeout, persistence). Users can contribute converters as beans implementing
+    :class:`ExceptionConverter`, before or after these (:func:`build_exception_converter_service`).
     """
     return [
         PydanticExceptionConverter(),
@@ -255,14 +288,20 @@ def build_exception_converter_service(
     :class:`ExceptionConverter` beans discovered in the application context, so
     arbitrary library exceptions are translated to the correct HTTP status
     before the global handler responds (audit #202).
+
+    The first converter that can handle an exception answers it. A bean with a
+    negative ``@order`` comes before the built-in converters, and so replaces the
+    one for an exception they handle too; the others come after them.
     """
-    converters = default_exception_converters()
+    beans: list[ExceptionConverter] = []
     if context is not None:
         for reg in context.container._registrations.values():
             inst = reg.instance
             if inst is not None and isinstance(inst, ExceptionConverter) and not isinstance(inst, type):
-                converters.append(inst)
-    return ExceptionConverterService(converters)
+                beans.append(inst)
+    beans.sort(key=lambda bean: get_order(type(bean)))
+    first = [bean for bean in beans if get_order(type(bean)) < 0]
+    return ExceptionConverterService([*first, *default_exception_converters(), *beans[len(first) :]])
 
 
 # ---------------------------------------------------------------------------

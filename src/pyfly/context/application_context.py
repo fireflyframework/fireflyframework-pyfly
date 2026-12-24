@@ -372,6 +372,17 @@ class ApplicationContext:
                 reason=str(exc),
             ) from exc
 
+    def _refuse_unresolvable(self, cls: type, error: BeanCreationException) -> None:
+        """Raise *error*, which keeps the singleton *cls* from being built: its listeners, jobs and endpoints would
+        be missing from an application that says it runs. ``pyfly.context.allow-unresolvable-beans`` starts
+        without it instead, with a warning."""
+        from pyfly.config.properties.data import parse_bool
+
+        key = "pyfly.context.allow-unresolvable-beans"
+        if not parse_bool(self._config.get(key) or False, key):
+            raise error
+        logger.warning("bean_not_created: the application starts without %s: %s", cls.__name__, error)
+
     async def _do_start(self) -> None:
         """Internal startup logic."""
         # A RESTART MUST REPRODUCE A COLD START.
@@ -462,8 +473,12 @@ class ApplicationContext:
             if reg.scope == Scope.SINGLETON and reg.instance is None and not getattr(cls, "__pyfly_lazy__", False):
                 try:
                     self._container.resolve(cls)
+                except NoUniqueBeanError as exc:
+                    if exc.bean_type is not cls or exc.required_by is not None:
+                        self._refuse_unresolvable(cls, exc)
+                    # Otherwise several beans share the type: asking for it alone is ambiguous, they are not broken.
                 except BeanCreationException as exc:
-                    logger.debug("deferred_bean_resolution", extra={"bean": cls.__name__, "reason": str(exc)})
+                    self._refuse_unresolvable(cls, exc)
 
         # 5. Run post-processors and lifecycle hooks.
         #
@@ -1037,12 +1052,21 @@ class ApplicationContext:
             return parts[1]
         return "infrastructure"
 
+    def selects(self, cls: type) -> bool:
+        """Whether this context keeps the bean class *cls*, as far as can be told before it starts: its profile is
+        active, and its conditions on properties, classes and resources hold. The conditions on other beans are
+        decided by :meth:`start`. What describes the application before that (its routes) asks here."""
+        return self._profile_matches(cls) and ConditionEvaluator(self._config, self._container).should_include(cls)
+
+    def _profile_matches(self, cls: type) -> bool:
+        profile_expr = getattr(cls, "__pyfly_profile__", "")
+        return not profile_expr or self._environment.accepts_profiles(profile_expr)
+
     def _filter_by_profile(self) -> None:
         """Remove beans whose profile expression does not match active profiles."""
         to_remove: list[type] = []
         for cls in list(self._container._registrations):
-            profile_expr = getattr(cls, "__pyfly_profile__", "")
-            if profile_expr and not self._environment.accepts_profiles(profile_expr):
+            if not self._profile_matches(cls):
                 to_remove.append(cls)
 
         for cls in to_remove:

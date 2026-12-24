@@ -93,7 +93,7 @@ def pyfly_application(
 |---|---|---|---|
 | `name` | `str` | *(required)* | Logical application name, used in log messages and the banner. |
 | `version` | `str` | `"0.1.0"` | Application version string. |
-| `scan_packages` | `list[str] \| None` | `None` | Dotted package names to scan for stereotype-decorated classes (e.g. `["myapp.services", "myapp.controllers"]`). Each package is recursively walked. |
+| `scan_packages` | `list[str] \| None` | `None` | Dotted package names to scan for stereotype-decorated classes (e.g. `["myapp.services", "myapp.controllers"]`). Each package is recursively walked. A module that cannot be imported is left out with a warning, or stops the start with `pyfly.context.fail-on-scan-error: true`. |
 | `description` | `str` | `""` | Human-readable description of the application. |
 
 ### What it does
@@ -227,6 +227,9 @@ except BeanCreationException as e:
 
 This ensures you detect infrastructure problems at deploy time, not when the first
 request hits a broken adapter at runtime.
+
+A singleton whose dependencies cannot be resolved stops the start as well (see
+[Beans that cannot be built](dependency-injection.md#beans-that-cannot-be-built)).
 
 ### Properties
 
@@ -599,7 +602,7 @@ class BannerMode(enum.Enum):
 | Mode | Behavior |
 |---|---|
 | `TEXT` | Full ASCII art banner (default) with a framework version line. |
-| `MINIMAL` | Single line: `:: PyFly :: (v26.11.08)` |
+| `MINIMAL` | Single line: `:: PyFly :: (v26.12.01)` |
 | `OFF` | No banner output at all. |
 
 ### BannerPrinter Class
@@ -640,7 +643,7 @@ ______ ___.__._/ ____\  | ___.__.
 |   __// ____| |__|  |____/ ____|
 |__|   \/                 \/
 
-:: PyFly Framework :: (v26.11.08)
+:: PyFly Framework :: (v26.12.01)
 ```
 
 ### Custom Banner Files

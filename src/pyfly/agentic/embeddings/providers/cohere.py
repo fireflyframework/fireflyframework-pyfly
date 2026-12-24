@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 try:
@@ -10,6 +11,7 @@ try:
 except ImportError:
     AsyncCohere = None  # type: ignore[assignment,misc]
 
+from pyfly.agentic._credential_address import admitted_address
 from pyfly.agentic.embeddings.base import BaseEmbedder
 from pyfly.agentic.exceptions import EmbeddingProviderError
 
@@ -22,7 +24,8 @@ class CohereEmbedder(BaseEmbedder):
     Parameters:
         model: Cohere model. Defaults to ``"embed-english-v3.0"``.
         input_type: ``"search_document"`` or ``"search_query"``.
-        api_key: Cohere API key. Falls back to ``CO_API_KEY`` env var.
+        api_key: Cohere API key; it goes to Cohere. Falls back to ``CO_API_KEY`` env var, with
+            the endpoint of ``CO_API_URL`` when it is set.
     """
 
     def __init__(
@@ -40,7 +43,8 @@ class CohereEmbedder(BaseEmbedder):
                 "The 'cohere' package is required for CohereEmbedder. Install it with: pip install cohere"
             )
         self._input_type = input_type
-        self._client = AsyncCohere(api_key=api_key)
+        address = admitted_address("cohere", "cohere", secret=api_key, base_url=None, name=type(self).__name__)
+        self._client = AsyncCohere(api_key=api_key, base_url=address or os.getenv("CO_API_URL"))
 
     async def _embed_batch(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
         """Embed a single batch of texts via the Cohere API."""

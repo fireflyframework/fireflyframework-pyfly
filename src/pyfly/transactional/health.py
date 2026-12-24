@@ -15,12 +15,17 @@
 
 from __future__ import annotations
 
-from pyfly.actuator.health import HealthStatus
+from typing import ClassVar
+
+from pyfly.actuator.health import HealthStatus, ProbeGroup
 from pyfly.transactional.core.persistence import ExecutionPersistenceProvider
 
 
 class OrchestrationHealthIndicator:
     """Reports orchestration backend health to ``/actuator/health``."""
+
+    #: A store that does not answer is not repaired by a restart, so liveness does not depend on it.
+    probe_groups: ClassVar[frozenset[ProbeGroup]] = frozenset({ProbeGroup.READINESS})
 
     def __init__(self, persistence: ExecutionPersistenceProvider) -> None:
         self._persistence = persistence

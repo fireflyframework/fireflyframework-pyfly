@@ -23,14 +23,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from jinja2 import BaseLoader, Environment, TemplateSyntaxError
+from jinja2 import BaseLoader, TemplateSyntaxError
+from jinja2.exceptions import SecurityError
+from jinja2.sandbox import SandboxedEnvironment
 from pydantic import BaseModel
 
 from pyfly.agentic.exceptions import PromptError, PromptValidationError
 from pyfly.agentic.types import Metadata
 
-# Shared Jinja2 environment with safe defaults
-_jinja_env = Environment(loader=BaseLoader(), autoescape=False, keep_trailing_newline=True)
+# Shared Jinja2 environment. Hosts keep templates as data (files, a registry, a database), so a template gets
+# the values it is given and never the interpreter behind them.
+_jinja_env = SandboxedEnvironment(loader=BaseLoader(), autoescape=False, keep_trailing_newline=True)
 
 
 class PromptInfo(BaseModel):
@@ -109,14 +112,18 @@ class PromptTemplate:
 
         Raises:
             PromptValidationError: If any required variable is missing.
+            PromptError: If the template reaches for something a template is not allowed to use.
         """
         self.validate_variables(kwargs)
         # Apply defaults for optional variables not provided
 
-        return Prompt(
-            system=self._compiled["system"].render(**kwargs) if "system" in self._compiled else "",
-            user=self._compiled["user"].render(**kwargs) if "user" in self._compiled else "",
-        )
+        try:
+            return Prompt(
+                system=self._compiled["system"].render(**kwargs) if "system" in self._compiled else "",
+                user=self._compiled["user"].render(**kwargs) if "user" in self._compiled else "",
+            )
+        except SecurityError as exc:
+            raise PromptError(f"Template '{self.name}' uses something that is not allowed in a prompt: {exc}") from exc
 
     def validate_variables(self, kwargs: dict[str, Any]) -> None:
         """Raise :class:`PromptValidationError` if required variables are missing."""

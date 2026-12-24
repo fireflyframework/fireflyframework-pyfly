@@ -27,6 +27,7 @@ unavailable.
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -64,7 +65,7 @@ def _testcontainers_cleanup() -> Iterator[None]:
 def pg_url(_testcontainers_cleanup: None) -> Iterator[str]:
     from testcontainers.postgres import PostgresContainer
 
-    with PostgresContainer("pgvector/pgvector:pg16") as pg:
+    with PostgresContainer(os.environ.get("PYFLY_IT_PGVECTOR_IMAGE") or "pgvector/pgvector:pg16") as pg:
         yield _asyncpg_url(pg.get_connection_url())
 
 

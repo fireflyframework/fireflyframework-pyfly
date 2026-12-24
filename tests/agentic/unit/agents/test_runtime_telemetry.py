@@ -397,12 +397,7 @@ async def test_native_stream_mid_response_failure_ends_all_spans(mode: str):
         spans = exporter.get_finished_spans()
         assert len(spans) == 4
         failed = [s for s in spans if s.name != "parent"]
-        assert all(
-            s.status.status_code is trace.StatusCode.ERROR
-            for s in failed
-            if s.name == "agent.broken" or s.attributes.get("gen_ai.operation.name") == "invoke_agent"
-        )
-        # Upstream currently leaves a failed mid-response chat UNSET; its enclosing run owns the error.
+        assert all(s.status.status_code is trace.StatusCode.ERROR for s in failed)
         assert len([s for s in failed if s.attributes.get("gen_ai.operation.name") == "chat"]) == 1
         assert "provider-secret-error" not in " ".join(s.to_json() for s in spans)
         assert not runtime._streams

@@ -31,7 +31,7 @@ without taking the originating ``Request`` in its constructor.
 from __future__ import annotations
 
 import uuid
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from starlette.requests import Request
 from starlette.responses import Response
@@ -49,6 +49,9 @@ from pyfly.observability.correlation import (
 from pyfly.web.filters import OncePerRequestFilter
 from pyfly.web.ports.filter import CallNext
 
+if TYPE_CHECKING:
+    from pyfly.context.application_context import ApplicationContext
+
 
 @order(HIGHEST_PRECEDENCE + 50)
 class CorrelationFilter(OncePerRequestFilter):
@@ -57,13 +60,29 @@ class CorrelationFilter(OncePerRequestFilter):
     Runs ahead of :class:`pyfly.web.adapters.starlette.filters.transaction_id_filter.TransactionIdFilter`
     so the transaction ID can be enriched with the correlation context
     when it is generated.
+
+    Any client can send ``X-Tenant-Id``, and nothing checks it. An application whose tenant comes from somewhere it
+    trusts, such as a claim of the caller's token, builds the filter with *accept_tenant_header* false: the header is
+    then neither read nor echoed.
     """
+
+    def __init__(self, *, accept_tenant_header: bool = True) -> None:
+        self._accept_tenant_header = accept_tenant_header
+
+    @classmethod
+    def from_context(cls, context: ApplicationContext | None) -> CorrelationFilter:
+        """The filter as ``pyfly.web.correlation.accept-tenant-header`` (default ``true``) says."""
+        from pyfly.config.properties.data import parse_bool
+
+        key = "pyfly.web.correlation.accept-tenant-header"
+        accept = None if context is None else context.config.get(key)
+        return cls(accept_tenant_header=True if accept is None else parse_bool(accept, key))
 
     async def do_filter(self, request: Request, call_next: CallNext) -> Response:
         headers = request.headers
         correlation_id = headers.get(CORRELATION_ID_HEADER) or str(uuid.uuid4())
         request_id = headers.get(REQUEST_ID_HEADER) or str(uuid.uuid4())
-        tenant_id = headers.get(TENANT_ID_HEADER) or ""
+        tenant_id = (headers.get(TENANT_ID_HEADER) or "") if self._accept_tenant_header else ""
         traceparent = headers.get(TRACEPARENT_HEADER) or ""
         tracestate = headers.get(TRACESTATE_HEADER) or ""
 

@@ -427,14 +427,21 @@ async def test_start_at_checkpoint_need_not_include_ancestor_results(tmp_path):
 
 def test_cycle_pause_resume_uses_saved_frontier_without_spinning_or_skipping_revisits(tmp_path):
     import os
+    import signal
     import subprocess
     import sys
     import textwrap
 
     code = textwrap.dedent("""
-        import asyncio, sys
+        import asyncio, sys, time
         from pydantic import BaseModel
         from pyfly.agentic.pipeline import PipelineBuilder, FileCheckpointer, Pause
+        # From here the work takes milliseconds. A limit on processor time stops a pipeline that spins, and a busy
+        # machine cannot reach that limit by being slow.
+        if sys.platform != "win32":
+            import resource
+            seconds = int(time.process_time()) + 3
+            resource.setrlimit(resource.RLIMIT_CPU, (seconds, resource.getrlimit(resource.RLIMIT_CPU)[1]))
         class State(BaseModel):
             value: int = 0
         counts = {"a":0,"b":0,"end":0}
@@ -467,11 +474,13 @@ def test_cycle_pause_resume_uses_saved_frontier_without_spinning_or_skipping_rev
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=120,  # to start Python and import pyfly on a loaded machine; the child limits the work itself
             check=False,
         )
     except subprocess.TimeoutExpired:
-        pytest.fail("Cyclic resume did not terminate within the owned child deadline")
+        pytest.fail("Cyclic resume did not end in two minutes")
+    if result.returncode == -getattr(signal, "SIGXCPU", 0):
+        pytest.fail("Cyclic resume does not end: it used three seconds of processor")
     assert result.returncode == 0, result.stderr
 
 

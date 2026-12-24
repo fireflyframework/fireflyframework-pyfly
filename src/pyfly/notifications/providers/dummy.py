@@ -39,7 +39,7 @@ class DummySmsProvider:
 
     async def send(self, message: SmsMessage) -> NotificationResult:
         self.sent.append(message)
-        _logger.info("[dummy sms] to=%s body=%s", message.to, message.body)
+        _logger.info("Dummy SMS accepted locally; no delivery was attempted")
         return NotificationResult(id=message.id, provider=self.name, status=EmailStatus.SENT)
 
 
@@ -51,5 +51,5 @@ class DummyPushProvider:
 
     async def send(self, message: PushMessage) -> NotificationResult:
         self.sent.append(message)
-        _logger.info("[dummy push] tokens=%d title=%s", len(message.device_tokens), message.title)
+        _logger.info("Dummy push accepted locally; no delivery was attempted")
         return NotificationResult(id=message.id, provider=self.name, status=EmailStatus.SENT)

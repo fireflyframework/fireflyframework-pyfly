@@ -152,7 +152,9 @@ def json_properties_from_config(config: Any) -> JsonProperties:
     def _flag(key: str) -> bool:
         return str(config.get(f"pyfly.web.json.{key}", "false")).lower() in ("true", "1", "yes")
 
-    strategy = str(config.get("pyfly.web.json.property-naming-strategy", "as-is"))
+    from pyfly.config.auto import chosen_name
+
+    strategy = chosen_name(config, "pyfly.web.json.property-naming-strategy", "as-is", "camelCase")
     return JsonProperties(
         property_naming_strategy="camelCase" if strategy == "camelCase" else "as-is",
         by_alias=_flag("by-alias"),

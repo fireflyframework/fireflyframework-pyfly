@@ -11,10 +11,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from pyfly.config.auto import unknown_provider
 from pyfly.container.bean import bean
 from pyfly.context.conditions import (
     auto_configuration,
     conditional_on_class,
+    conditional_on_missing_bean,
     conditional_on_property,
 )
 from pyfly.core.config import Config
@@ -25,6 +27,7 @@ from pyfly.idp.port import IdpAdapter
 @conditional_on_property("pyfly.idp.enabled", having_value="true")
 class IdpAutoConfiguration:
     @bean
+    @conditional_on_missing_bean(IdpAdapter)
     def idp_adapter(self, config: Config) -> IdpAdapter:
         provider = str(config.get("pyfly.idp.provider", "internal-db")).lower()
         # ROPC (grant_type=password) against an external IdP is removed by OAuth 2.1
@@ -66,6 +69,8 @@ class IdpAutoConfiguration:
                 allow_password_grant=allow_ropc,
             )
 
+        if provider != "internal-db":
+            raise unknown_provider("pyfly.idp.provider", provider, "internal-db", "keycloak", "cognito", "azure-ad")
         from pyfly.idp.adapters.internal_db import InternalDbIdpAdapter
 
         return InternalDbIdpAdapter()

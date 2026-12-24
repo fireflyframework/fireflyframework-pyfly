@@ -65,7 +65,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13"]
+        include:
+          - python-version: "3.12"
+          - python-version: "3.13"
+          - python-version: "3.14"
+          # onnxruntime has no wheel for Python 3.15 and cannot be built from source. The extras that need it stay
+          # out until it does; their tests are skipped there.
+          - python-version: "3.15"
+            without: --no-extra agentic-all --no-extra agentic-vectorstores-chroma
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -76,7 +83,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-      - run: uv sync --locked --all-extras --group dev --group agentic-dev
+      - run: uv sync --locked --all-extras ${{ matrix.without }} --group dev --group agentic-dev
       - name: Run tests
         run: >
           uv run pytest tests/
@@ -84,6 +91,8 @@ jobs:
           --cov=src/pyfly --cov-report=term-missing --cov-report=xml
       - name: Native Agentic book companion
         run: PYTHONPATH=samples/agentic-book/src uv run pytest samples/agentic-book/tests -q
+      - name: Lumen sample
+        run: PYTHONPATH=samples/lumen/src uv run pytest samples/lumen/tests -q
       - name: Upload coverage
         if: matrix.python-version == '3.13'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -184,8 +193,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: integration-pg
+          - lane: integration-pg-17
             marker: pg
+            postgres: "17"
+          - lane: integration-pg-18
+            marker: pg
+            postgres: "18"
+          - lane: integration-pg-19
+            marker: pg
+            postgres: "19"
           - lane: integration-mysql
             marker: mysql
           - lane: integration-mariadb
@@ -206,7 +222,16 @@ jobs:
       - name: Run the ${{ matrix.lane }} lane (Docker required — fail, don't skip)
         env:
           PYFLY_INTEGRATION_REQUIRE_DOCKER: "1"
+          PYFLY_IT_POSTGRES_IMAGE: ${{ matrix.postgres && format('postgres:{0}-alpine', matrix.postgres) }}
         run: uv run pytest -m "integration and ${{ matrix.marker }}" tests/ -q --tb=short
+      - name: Run the pgvector tests on the same release
+        if: matrix.postgres
+        env:
+          PYFLY_INTEGRATION_REQUIRE_DOCKER: "1"
+          PYFLY_IT_PGVECTOR_IMAGE: pgvector/pgvector:pg${{ matrix.postgres }}
+        run: >
+          uv run pytest -m integration -q --tb=short
+          tests/agentic/integration/test_pgvector_store.py tests/agentic/integration/test_pgvector_native_data.py
 
   agentic-benchmarks:
     name: Agentic offline benchmarks (Python ${{ matrix.python-version }})
@@ -403,7 +428,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13"]
+        python-version: ["3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

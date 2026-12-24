@@ -119,6 +119,26 @@ async def test_jinja2_engine_autoescape_html() -> None:
     assert "&lt;script&gt;" in result
 
 
+@pytest.mark.asyncio
+async def test_a_template_cannot_reach_the_internals_of_its_values() -> None:
+    engine = Jinja2TemplateEngine({"stored": "Dear {{ name.__class__.__name__ }}"})
+    with pytest.raises(ValueError, match="'stored'.*not allowed"):
+        await engine.render("stored", {"name": "Alice"})
+
+
+@pytest.mark.asyncio
+async def test_ordinary_template_features_work_in_the_sandbox() -> None:
+    engine = Jinja2TemplateEngine(
+        {
+            "order": "{% macro line(item) %}<li>{{ item.name|upper }} {{ '%.2f'|format(item.price) }}</li>"
+            "{% endmacro %}"
+            "{% for item in items %}{{ line(item) }}{% endfor %}{{ customer.strip() }}"
+        }
+    )
+    result = await engine.render("order", {"items": [{"name": "tea", "price": 2.5}], "customer": " Ada <b> "})
+    assert result == "<li>TEA 2.50</li>Ada &lt;b&gt;"
+
+
 # ---------------------------------------------------------------------------
 # NoOpTemplateEngine
 # ---------------------------------------------------------------------------
