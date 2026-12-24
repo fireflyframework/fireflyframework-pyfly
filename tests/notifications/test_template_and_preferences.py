@@ -130,7 +130,8 @@ async def test_a_template_cannot_reach_the_internals_of_its_values() -> None:
 async def test_ordinary_template_features_work_in_the_sandbox() -> None:
     engine = Jinja2TemplateEngine(
         {
-            "order": "{% macro line(item) %}<li>{{ item.name|upper }} {{ '%.2f'|format(item.price) }}</li>{% endmacro %}"
+            "order": "{% macro line(item) %}<li>{{ item.name|upper }} {{ '%.2f'|format(item.price) }}</li>"
+            "{% endmacro %}"
             "{% for item in items %}{{ line(item) }}{% endfor %}{{ customer.strip() }}"
         }
     )

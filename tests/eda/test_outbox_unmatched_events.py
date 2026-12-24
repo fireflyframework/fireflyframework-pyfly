@@ -59,8 +59,8 @@ async def test_an_event_nobody_handles_is_counted_and_said_once_per_type(
 
     assert received == ["order.placed"]
     assert bus.relay.counters.unmatched == 2
-    warnings = [record for record in caplog.records if record.message == "outbox_event_without_handler"]
-    assert [(record.event_type, record.group) for record in warnings] == [("order_placed", "billing")]  # type: ignore[attr-defined]
+    (warning,) = [line for line in caplog.messages if line.startswith("outbox_event_without_handler")]
+    assert "group billing" in warning and "order_placed" in warning and "settled" in warning
     assert await bus.outbox.pending("billing") == []
     assert await bus.outbox.dead_letters() == []
 

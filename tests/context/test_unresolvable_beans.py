@@ -81,8 +81,8 @@ async def test_the_setting_starts_without_the_bean_and_says_which(caplog: pytest
         await context.start()
     try:
         assert context.get_bean(Independent)
-        (warning,) = [record for record in caplog.records if record.message == "bean_not_created"]
-        assert warning.bean == "NeedsGateway" and "Gateway" in warning.reason  # type: ignore[attr-defined]
+        (warning,) = [line for line in caplog.messages if line.startswith("bean_not_created")]
+        assert "without NeedsGateway" in warning and "type 'Gateway'" in warning
     finally:
         await context.stop()
 

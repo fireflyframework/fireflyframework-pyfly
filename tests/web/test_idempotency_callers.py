@@ -16,6 +16,7 @@ request is allowed."""
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 from typing import Any
 
@@ -138,6 +139,15 @@ def test_a_caller_the_security_layer_did_not_recognize_is_never_replayed_an_answ
     for headers in ({credential: "of-ben"}, {credential: "of-ana"}, {}):
         assert IDEMPOTENCY_REPLAYED_HEADER not in _post(client, **headers).headers
     assert endpoint.calls == 4
+
+
+def test_a_key_the_filter_cannot_use_is_told_once(endpoint: Accounts, caplog: pytest.LogCaptureFixture) -> None:
+    client = _client(endpoint)
+    with caplog.at_level(logging.WARNING):
+        _post(client)
+        _post(client)
+    (warning,) = [line for line in caplog.messages if line.startswith("idempotency_key_ignored")]
+    assert "POST /transfers" in warning
 
 
 def test_an_endpoint_may_ask_for_anonymous_callers_to_be_replayed(endpoint: Accounts) -> None:

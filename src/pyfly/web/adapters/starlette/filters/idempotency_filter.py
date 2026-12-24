@@ -344,10 +344,8 @@ class IdempotencyWebFilter(OncePerRequestFilter):
             return
         self._told_unprotected = True
         _logger.warning(
-            "idempotency_key_ignored",
-            extra={
-                "method": request.method,
-                "path": request.url.path,
-                "reason": "no authenticated caller; see @allow_anonymous_idempotency",
-            },
+            "idempotency_key_ignored: %s %s sent a key and the security layer authenticated nobody, so its answer is "
+            "neither stored nor replayed (see @allow_anonymous_idempotency)",
+            request.method,
+            request.url.path,
         )

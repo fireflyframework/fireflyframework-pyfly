@@ -381,7 +381,7 @@ class ApplicationContext:
         key = "pyfly.context.allow-unresolvable-beans"
         if not parse_bool(self._config.get(key) or False, key):
             raise error
-        logger.warning("bean_not_created", extra={"bean": cls.__name__, "reason": str(error)})
+        logger.warning("bean_not_created: the application starts without %s: %s", cls.__name__, error)
 
     async def _do_start(self) -> None:
         """Internal startup logic."""

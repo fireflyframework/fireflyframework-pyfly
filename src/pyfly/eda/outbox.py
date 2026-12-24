@@ -1809,14 +1809,13 @@ class OutboxRelay(AuditRecordingSupport):
         if event_type not in self._unmatched_types:
             self._unmatched_types.add(event_type)
             _logger.warning(
-                "outbox_event_without_handler",
-                extra={
-                    "group": self._group,
-                    "event_type": event_type,
-                    "destination": delivery.envelope.destination,
-                    "event_id": delivery.envelope.event_id,
-                    "unmatched_events": self._unmatched_events.value,
-                },
+                "outbox_event_without_handler: no handler of group %s subscribes to %s (destination %s, event %s); "
+                "events of this type are %s",
+                self._group,
+                event_type,
+                delivery.envelope.destination,
+                delivery.envelope.event_id,
+                "settled" if self._unmatched_events is UnmatchedEvents.SETTLE else "sent to the dead letters",
             )
         if self._unmatched_events is UnmatchedEvents.SETTLE:
             return True
