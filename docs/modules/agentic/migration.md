@@ -618,9 +618,30 @@ Monty 0.0.23 removed `max_allocations`. Remove any non-`None` value from
 silently ignoring it. Use wall-clock, memory and recursion budgets. The
 [execution guide](execution.md) describes callback scheduling and lifecycle.
 
+## Pydantic AI 2.84.0 and current Claude prices
+
+Earlier releases pinned Pydantic AI 2.59.0, which accepts any Anthropic SDK from 1.12.1
+but works only with 1.x. A new installation resolved the 2.x SDK, and every Claude call with
+history or tools failed with a `TypeError`. The pin is now 2.84.0, which supports both, with
+`genai-prices>=0.4.1,<0.5`. If you had capped `anthropic<2` to avoid the failure, you can
+remove the cap.
+
+What changes for an application:
+
+- **Claude on Bedrock without `max_tokens`.** Requests used to take Bedrock's default output
+  limit. They now ask for the model's maximum output and are streamed internally, so a long
+  answer does not reach the read timeout. The role needs
+  `bedrock:InvokeModelWithResponseStream` as well as `bedrock:InvokeModel`, and an answer can
+  be longer, so it can cost more. Set `max_tokens` to keep the single `Converse` request and a
+  limit of your own.
+- **Guarded streams.** Each text part now serializes a `citations` field. The minimum size of a
+  part grows by 17 bytes, which matters only when `guarded_max_bytes` was set to an exact size.
+- **OpenAI-compatible endpoints.** A system prompt in the middle of a conversation is sent as a
+  `<system>` user turn, because many of those servers accept a system message only first.
+
 ## Qualified dependency baseline
 
-Native Agentic pins **Pydantic AI 2.59.0**, matching the source-qualified API and
+Native Agentic pins **Pydantic AI 2.84.0**, matching the source-qualified API and
 provider contracts. `agentic-script-execution` pins **pydantic-monty 0.0.23**.
 The optional `agentic-evaluation` extra retains **Ragas 0.2.6**, the compatible
 **LangChain community 0.3** adapter and **datasets >=5.0.1**. Ragas 0.4 conflicts with the

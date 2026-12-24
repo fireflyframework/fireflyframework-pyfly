@@ -75,7 +75,8 @@ do not reuse their removed backend installation instructions for this hotfix.
 | PyYAML (book toolchain) | `>=6.0.3,<7`; installed `6.0.3` | Keep documentation parsing within the supported 6.x series. |
 | asyncmy | `>=0.2.11`; lock `0.2.16` | Keep the proven MySQL/MariaDB driver minimum while installing the newer compatible patch in repository environments. |
 | openfeature-flagd-core | `>=1.0.0,<2` | Preserve the shared PyFly/LaraFly fractional cohort contract; 2.x changes the hash input and shifts existing assignments. |
-| Pydantic AI | `==2.59.0` | Preserve provider extras and the native runtime contracts. |
+| Pydantic AI | `==2.84.0` | Preserve provider extras and the native runtime contracts. Works with the Anthropic SDK 1.15 to 2.x; see [the upgrade notes](modules/agentic/migration.md#pydantic-ai-2840-and-current-claude-prices). |
+| genai-prices | `>=0.4.1,<0.5` | Pydantic AI 2.84 requires 0.4; older catalogs do not price the current Claude models. |
 | NumPy | `>=2.5.4` | The removed NLP dependency graph no longer imposes its NumPy restriction. |
 | pydantic-monty | `==0.0.23` | Worker-backed adapter with per-run pool/session ownership, direct sync/async host tools, memory/recursion limits and a parent wall-clock budget. Non-`None` `max_allocations` is rejected because upstream removed that control. |
 | Ragas | `>=0.2.6,<0.2.7` | Ragas 0.4 introduces Instructor's `rich<15` constraint, conflicting with the CLI's Rich 15 baseline. |

@@ -111,7 +111,7 @@ export PYFLY_AGENTIC_NATIVE_INSTRUMENTATION_ENABLED=false
 | `instrumentation_version` | `PYFLY_AGENTIC_INSTRUMENTATION_VERSION` | `5` | GenAI semantic-convention version. Select `5` or `6`; legacy configured values `1`–`4` are accepted and mapped to `5`. |
 | `instrumentation_event_mode` | `PYFLY_AGENTIC_INSTRUMENTATION_EVENT_MODE` | `attributes` | Legacy compatibility setting with no effect. Pydantic AI 2.x puts model-message events in span attributes; `logs` no longer enables a separate log-event stream. |
 
-The pinned Pydantic AI 2.59.0 uses instrumentation version `5` by default. If upgrading a host
+The pinned Pydantic AI 2.84.0 uses instrumentation version `5` by default. If upgrading a host
 that consumed version `1`–`4` telemetry or separate log events, update its queries
 and exporters for the effective version `5` span format. Version `6` is an explicit
 opt-in. `instrumentation_include_content` continues to control whether message
@@ -431,9 +431,9 @@ dimensions. PyFly accounting instruments additionally use `agent`, `model`,
 points can merge independent series; do not count native model and PyFly accounting
 totals twice. Failed default agent runs increment `pyfly.agentic.errors.total`.
 
-Pydantic AI 2.59.0 can leave a mid-response failed `chat` span UNSET while its
-`invoke_agent` and enclosing framework span report ERROR. Use the enclosing run's
-outcome rather than interpreting UNSET as success.
+A stream that fails in the middle of a response ends its `chat`, `invoke_agent`, and
+enclosing framework spans with ERROR. Before Pydantic AI 2.84.0, the `chat` span could
+stay UNSET.
 
 Content capture defaults to `false`, including binary data and model-request
 parameters. This is not a general secret scanner: upstream still emits tool

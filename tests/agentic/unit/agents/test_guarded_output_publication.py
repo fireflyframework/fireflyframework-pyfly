@@ -328,7 +328,8 @@ async def test_guarded_byte_limit_counts_retained_parts_not_repeated_snapshots(l
     text = "one two three four"
     # Native UTF-8 JSON parts, including null native metadata; no response timestamps.
     exact = len(
-        b'[{"content":"one two three four","id":null,"provider_name":null,"provider_details":null,"part_kind":"text"}]'
+        b'[{"content":"one two three four","id":null,"provider_name":null,"provider_details":null,'
+        b'"citations":null,"part_kind":"text"}]'
     )
     agent = Agent("bounded", model=TestModel(custom_output_text=text), default_middleware=False, auto_register=False)
     usage = RunUsage()
