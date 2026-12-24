@@ -78,6 +78,9 @@ class ServerProperties:
     ssl_ca_certs: str | None = None
     ssl_cert_reqs: str = "none"
 
+    def __post_init__(self) -> None:
+        self.http = str(self.http)  # YAML reads a bare 2 as a number, and the workers get it in their environment
+
 
 def resolve_app_port(config: Config) -> int:
     """Resolve the application HTTP port (Spring ``server.port`` parity).

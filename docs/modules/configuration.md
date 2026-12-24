@@ -1304,7 +1304,7 @@ browser form behavior, and a runnable application.
 | `pyfly.server.workers` | `0` | Number of worker processes (0 = CPU count). |
 | `pyfly.server.backlog` | `1024` | TCP connection backlog. |
 | `pyfly.server.graceful-timeout` | `30` | Graceful shutdown timeout in seconds. |
-| `pyfly.server.http` | `"auto"` | HTTP implementation: `auto`, `h11`, `httptools`. |
+| `pyfly.server.http` | `"auto"` | HTTP version, read by Granian: `auto`, `1`, or `2`. |
 | `pyfly.server.keep-alive-timeout` | `5` | Keep-alive timeout in seconds. |
 
 ### Admin Defaults
