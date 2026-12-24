@@ -72,7 +72,7 @@ async def test_http_tool_borrows_native_port_and_runtime_default():
     client = BorrowedHttp()
     runtime = AgenticRuntime(AgenticConfig(plugin_auto_discover=False), http_client=client)
     with runtime.activate():
-        tool = HttpTool(default_headers={"X-App": "native"})
+        tool = HttpTool(default_headers={"X-App": "native"}, default_header_origins=["example.invalid"])
     result = await tool.execute(
         url="https://example.invalid/resource", method="post", body="body", headers={"X-Run": "one"}
     )
@@ -81,7 +81,7 @@ async def test_http_tool_borrows_native_port_and_runtime_default():
         (
             "POST",
             "https://example.invalid/resource",
-            {"content": b"body", "headers": {"X-App": "native", "X-Run": "one"}},
+            {"content": b"body", "headers": {"X-App": "native", "X-Run": "one"}, "follow_redirects": False},
         )
     ]
     await tool.close()

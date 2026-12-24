@@ -603,8 +603,40 @@ An auto-configured `HttpTool` resolves the runtime's native client. If no
 a private client. Requests initiated on the agent's sync worker bridge to the
 application loop; the native client retains host lifetime and ambient context.
 Tool `timeout=` bounds execution; transport timeout belongs to native client
-configuration. Keep credentials in host/client settings and apply explicit tool
-guards/allowlists at the application boundary.
+configuration. Apply explicit tool guards/allowlists at the application boundary: the
+model can ask for any address.
+
+### Default headers
+
+The model chooses the address of each request, and a page it reads can choose it for the
+model. `default_headers` therefore go only to the origins you list, and `HttpTool` refuses
+to be built with default headers and no list:
+
+```python
+from pyfly.agentic.tools.builtins import HttpTool
+
+http_tool = HttpTool(
+    default_headers={"X-Api-Key": api_key},
+    default_header_origins=["api.example.com"],
+)
+```
+
+- An entry is one exact host, for https on its usual port, or a whole origin such as
+  `"http://localhost:8080"`. There are no wildcards, and subdomains are other hosts.
+- Any other address is still called, without the default headers. The list protects the
+  headers, not the destinations: restrict those with a guard.
+- A redirect to an origin that is not listed goes on without the default headers. With a
+  borrowed client, a request that carries them is not redirected at all: the tool returns the
+  redirect response.
+- A header that the model sends replaces the default one of the same name.
+- Credentials that a borrowed `HttpClientPort` adds by itself go to every address that the
+  model asks for. Give the tool a client without credentials.
+
+The standalone transports request only `http` and `https` URLs.
+
+> **Upgrading.** Earlier releases sent the default headers to every address, also after a
+> redirect to another host. Add `default_header_origins` where you use `default_headers`. A
+> standalone tool with `use_pool=False` could also read `file:` URLs; it no longer can.
 
 ### Explicit standalone transport
 

@@ -313,14 +313,18 @@ class TestHttpToolAsync:
         assert result["body"] == "created"
 
     async def test_default_headers_forwarded(self) -> None:
-        tool = HttpTool(use_pool=False, default_headers={"Authorization": "Bearer test"})
+        tool = HttpTool(
+            use_pool=False,
+            default_headers={"Authorization": "Bearer test"},
+            default_header_origins=["example.com"],
+        )
         mock_resp = MagicMock()
         mock_resp.status = 200
         mock_resp.headers = {}
         mock_resp.read.return_value = b"ok"
         mock_resp.__enter__ = lambda s: s
         mock_resp.__exit__ = MagicMock(return_value=False)
-        with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+        with patch("urllib.request.OpenerDirector.open", return_value=mock_resp) as mock_open:
             await tool.execute(url="https://example.com")
         req = mock_open.call_args[0][0]
         assert req.get_header("Authorization") == "Bearer test"
