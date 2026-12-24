@@ -77,7 +77,8 @@ def _listed_origin(entry: str) -> _Origin:
     if origin is None or "*" in entry or urlsplit(url)[2:] not in {("", "", ""), ("/", "", "")}:
         raise ValueError(
             f"default_header_origins: {entry!r} is not an origin. Write one exact host, such as 'api.example.com' "
-            "for https, or 'http://localhost:8080' for another scheme or port."
+            "for https, or 'http://localhost:8080' for another scheme or port; write an international name in its "
+            "'xn--' form."
         )
     return origin
 

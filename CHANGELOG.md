@@ -19,9 +19,15 @@ Read the upgrade notes of the guides for [models](docs/modules/agentic/models.md
 
 - `base_url` of a model specification now counts for Anthropic, Google, Mistral, and Bedrock, where it
   was ignored. A stale value now receives the credential: remove or correct it.
-- An explicit credential no longer goes to an address of the environment, and a key of the environment
-  no longer goes to the address of a specification, an embedder, or the Pinecone store. State both, or
+- An explicit credential no longer goes to an address of the environment. **This does not fail:** a call
+  with an explicit key and a gateway in `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, or a similar variable
+  leaves the gateway and goes to the provider itself, with only a warning in the log, until you set
+  `base_url`. A provider without an address of its own, such as Azure or Ollama, does fail.
+- A key of the environment no longer goes to the address of a specification or an embedder. State both, or
   neither. Models raise `ModelBuildError`; embedders and stores raise `CredentialAddressError`.
+- The Pinecone store and the Cohere, Google, Mistral, and Voyage embedders take no address. To keep one from
+  the environment (`PINECONE_CONTROLLER_HOST`, `CO_API_URL`, `GOOGLE_CLOUD_UNIVERSE_DOMAIN`), leave `api_key`
+  out and set the variable of the key too.
 - An empty credential is refused instead of falling back to the environment.
 - A credential or an address of the caller is refused while `ANTHROPIC_CUSTOM_HEADERS`,
   `OPENAI_CUSTOM_HEADERS`, or `PINECONE_ADDITIONAL_HEADERS` is set for that client. Move the headers of a
@@ -33,7 +39,10 @@ Read the upgrade notes of the guides for [models](docs/modules/agentic/models.md
   (`Transfer-Encoding`, `Content-Length`, `Connection`, `Upgrade`, `TE`, `Trailer`, `Proxy-*`).
 - Prompt templates render in Jinja's sandbox: access to interpreter internals raises `PromptError`, and
   `range()` above 100,000 items fails.
-- The OpenAI and Azure embedders no longer follow redirects.
+- These clients no longer follow redirects: the OpenAI and Azure embedders, OpenAI models with a
+  `ModelClientPolicy`, and OpenRouter models with a `base_url`. Give them the final address.
+- An `HttpTool` with a borrowed client returns the redirect response, instead of following it, when the
+  default headers go with the request.
 - `FRAMEWORK_PRICE_TABLE` is empty. Costs, budgets, and quotes of Claude 5.x models change to their own
   published prices, and a model without a price is reported as unknown.
 - Claude on Bedrock without `max_tokens` asks for the model's maximum output and streams. The role needs

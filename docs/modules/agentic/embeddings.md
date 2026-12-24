@@ -112,8 +112,12 @@ breaks it raises `CredentialAddressError` before a client exists (a model raises
   change the address is refused.
 
 > **Upgrading.** Earlier releases sent an explicit key to the address of the environment, and the
-> key of the environment to an explicit address. If an embedder now fails to build, pass
-> `api_key` and `base_url` (or `azure_endpoint`) together. An empty `api_key` and an explicit
+> key of the environment to an explicit address. An explicit `api_key` with a gateway in
+> `OPENAI_BASE_URL` does not fail: those calls leave the gateway and go to OpenAI, with only a
+> warning in the log, until you set `base_url`. If an embedder now fails to build, pass
+> `api_key` and `base_url` (or `azure_endpoint`) together. The Cohere, Google, Mistral, and Voyage
+> embedders take no address: to keep one from the environment, leave `api_key` out and set the
+> variable of the key too. An empty `api_key` and an explicit
 > `api_key` or address beside `OPENAI_CUSTOM_HEADERS` also fail. The OpenAI and Azure embedders no
 > longer follow redirects: give them the final address.
 
