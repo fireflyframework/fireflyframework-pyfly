@@ -561,6 +561,12 @@ class DatabaseEventBus(AuditRecordingSupport):
         if callable(ping):
             await ping()
 
+    @property
+    def delivering(self) -> bool:
+        """``False`` when the relay's task ended while the bus runs: this process delivers nothing more until it is
+        restarted."""
+        return self._state is not BusState.RUNNING or self._relay.alive
+
     async def health_status(self) -> HealthStatus:
         """``UP`` while the bus runs, its relay's task runs and its database answers, ``DOWN`` otherwise, with the
         reason. The details give the state of the wake-up connection (on PostgreSQL): while a lost one is being

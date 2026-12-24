@@ -29,12 +29,17 @@ a dedicated indicator for the specific adapter alongside this one.
 
 from __future__ import annotations
 
-from pyfly.actuator.health import HealthStatus
+from typing import ClassVar
+
+from pyfly.actuator.health import HealthStatus, ProbeGroup
 from pyfly.eda.ports.outbound import EventPublisher
 
 
 class EventPublisherHealthIndicator:
-    """Generic ``HealthIndicator`` over the :class:`EventPublisher` port."""
+    """Generic ``HealthIndicator`` over the :class:`EventPublisher` port. Readiness only: a broker or a database that
+    does not answer takes the process out of the balancer, and a restart would not bring it back."""
+
+    probe_groups: ClassVar[frozenset[ProbeGroup]] = frozenset({ProbeGroup.READINESS})
 
     def __init__(self, publisher: EventPublisher) -> None:
         self._publisher = publisher
@@ -70,3 +75,19 @@ class EventPublisherHealthIndicator:
                 details={"adapter": type(self._publisher).__name__, "reason": "not started"},
             )
         return HealthStatus(status="UP", details={"adapter": type(self._publisher).__name__})
+
+
+class EventDeliveryHealthIndicator:
+    """Whether this process can still deliver events. Liveness only: ``DOWN`` when the publisher's delivery task ended
+    under it (its ``delivering`` is false), which nothing but a restart repairs. A publisher that does not say is
+    ``UP``."""
+
+    probe_groups: ClassVar[frozenset[ProbeGroup]] = frozenset({ProbeGroup.LIVENESS})
+
+    def __init__(self, publisher: EventPublisher) -> None:
+        self._publisher = publisher
+
+    async def health(self) -> HealthStatus:
+        if getattr(self._publisher, "delivering", True):
+            return HealthStatus(status="UP")
+        return HealthStatus(status="DOWN", details={"reason": "the delivery task ended; restart the process"})

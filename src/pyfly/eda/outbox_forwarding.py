@@ -503,6 +503,14 @@ class TransactionalEventPublisher(AuditRecordingSupport):
 
     # -- health ------------------------------------------------------------------------------------------------
 
+    @property
+    def delivering(self) -> bool:
+        """``False`` when the forwarder's task ended while the publisher runs, or its transport stopped delivering:
+        only a restart of the process repairs either."""
+        if self._state is PublisherState.RUNNING and not self._forwarder.alive:
+            return False
+        return bool(getattr(self._transport, "delivering", True))
+
     async def health_status(self) -> HealthStatus:
         """``UP`` while the publisher runs, its forwarder's task runs, its store answers (when the store has a
         ``ping()``) and its transport is up; ``DOWN`` otherwise, with the reason. The details count what was

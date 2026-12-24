@@ -448,10 +448,12 @@ the tables and statements below are the SQL store's, the guarantees are both sto
   `@pre_destroy`, after the delivery in flight (`pyfly.eda.listener.shutdown-timeout`). The LISTEN connection
   is kept alive by the relay's polls and reopened when it is lost; meanwhile the relay polls every
   `poll-interval`, and the EDA health indicator stays `UP` (the events are still delivered, and a `DOWN` would
-  pull a serving process out of its readiness and liveness probes) with `"listener": "reconnecting"` and a
+  pull a serving process out of its readiness probe) with `"listener": "reconnecting"` and a
   `degraded` detail saying since when. It is `DOWN` when the bus is not running, its database does not
   answer, or its relay's task ended while the bus runs (cancelled by something other than a stop: nothing more
-  is delivered in the process; the reason and the relay's last error are in the details). `stop()` never
+  is delivered in the process; the reason and the relay's last error are in the details). It takes part in the
+  readiness probe only. The indicator `eda_delivery` takes part in the liveness probe only, and is `DOWN` when the
+  relay's task ended while the bus runs: a restart repairs that, and does not repair a database that is away. `stop()` never
   raises what ended the relay's task: it logs it. The LISTEN connection uses asyncpg's listener API: on a
   datasource with another driver (psycopg) the bus polls, with a warning, unless
   `pyfly.eda.postgres.listen-dsn` gives it a connection of its own (`pyfly.eda.outbox.notify: true` then

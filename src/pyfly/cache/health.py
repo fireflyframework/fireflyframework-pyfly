@@ -16,15 +16,18 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, ClassVar
 
-from pyfly.actuator.health import HealthStatus
+from pyfly.actuator.health import HealthStatus, ProbeGroup
 
 _PROBE_KEY = "__pyfly_cache_health_probe__"
 
 
 class CacheHealthIndicator:
     """Probes the cache with a put/get/evict round-trip and reports latency."""
+
+    #: A store that does not answer is not repaired by a restart, so liveness does not depend on it.
+    probe_groups: ClassVar[frozenset[ProbeGroup]] = frozenset({ProbeGroup.READINESS})
 
     def __init__(self, adapter: Any) -> None:
         self._adapter = adapter
