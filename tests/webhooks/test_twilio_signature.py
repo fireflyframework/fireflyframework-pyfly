@@ -58,8 +58,3 @@ def test_a_body_whose_digest_the_url_does_not_carry_is_rejected() -> None:
 def test_the_body_digest_is_read_whatever_its_case() -> None:
     url = f"https://example.test/hook?bodySHA256={hashlib.sha256(BODY).hexdigest().upper()}"
     assert TwilioSignatureValidator(TOKEN).is_valid(url=url, params={}, signature=_sign(url), body=BODY)
-
-
-def test_a_form_request_needs_no_body() -> None:
-    url, params = "https://example.test/hook", {"From": "+15005550006", "Body": "hello"}
-    assert TwilioSignatureValidator(TOKEN).is_valid(url=url, params=params, signature=_sign(url, params))

@@ -21,12 +21,11 @@ import json
 
 import pytest
 
+import pyfly.webhooks as webhooks
 from pyfly.webhooks import (
     AbstractWebhookEventListener,
     NoOpSignatureValidator,
     WebhookEvent,
-    WebhookInProgressError,
-    WebhookListenerError,
     WebhookProcessor,
 )
 
@@ -71,7 +70,7 @@ async def _send(processor: WebhookProcessor, *, source: str = "shop", key: str |
 async def test_a_failed_event_is_handled_when_the_provider_sends_it_again() -> None:
     listener = Recorder(failures=1)
     processor = _processor(listener)
-    with pytest.raises(WebhookListenerError):
+    with pytest.raises(webhooks.WebhookListenerError):
         await _send(processor)
     assert listener.handled == []
 
@@ -82,7 +81,7 @@ async def test_a_failed_event_is_handled_when_the_provider_sends_it_again() -> N
 
 
 async def test_the_failure_names_the_source_and_keeps_the_cause() -> None:
-    with pytest.raises(WebhookListenerError, match="shop") as failure:
+    with pytest.raises(webhooks.WebhookListenerError, match="shop") as failure:
         await _send(_processor(Recorder(failures=1)))
     assert isinstance(failure.value.__cause__, ConnectionError)
     assert "database unavailable" not in str(failure.value)
@@ -91,7 +90,7 @@ async def test_the_failure_names_the_source_and_keeps_the_cause() -> None:
 async def test_a_new_delivery_runs_only_the_listeners_that_failed() -> None:
     healthy, failing = Recorder(), Recorder(failures=1)
     processor = _processor(healthy, failing)
-    with pytest.raises(WebhookListenerError):
+    with pytest.raises(webhooks.WebhookListenerError):
         await _send(processor)
     await _send(processor)
     assert (healthy.handled, failing.handled) == (["e1"], ["e1"])
@@ -113,7 +112,7 @@ async def test_an_error_handler_that_raises_asks_for_a_new_delivery() -> None:
 
     listener = Undecided(failures=1)
     processor = _processor(listener)
-    with pytest.raises(WebhookListenerError):
+    with pytest.raises(webhooks.WebhookListenerError):
         await _send(processor)
     await _send(processor)
     assert listener.handled == ["e1"]
@@ -220,7 +219,7 @@ async def test_a_duplicate_another_process_receives_meanwhile_is_refused_not_set
     second = WebhookProcessor([other], signature_validators=validators, event_store=store)
     running = asyncio.create_task(_send(first))
     await entered.wait()
-    with pytest.raises(WebhookInProgressError):
+    with pytest.raises(webhooks.WebhookInProgressError):
         await _send(second)
     finish.set()
     await running
@@ -231,7 +230,7 @@ async def test_a_duplicate_another_process_receives_meanwhile_is_refused_not_set
 async def test_a_failed_delivery_gives_up_its_claim() -> None:
     store, listener = SharedStore(), Recorder(failures=1)
     processor = WebhookProcessor([listener], signature_validators={"shop": NoOpSignatureValidator()}, event_store=store)
-    with pytest.raises(WebhookListenerError):
+    with pytest.raises(webhooks.WebhookListenerError):
         await _send(processor)
     assert store.claims == set()
     await _send(processor)

@@ -80,14 +80,13 @@ async def test_an_error_the_bus_wraps_is_expected_only_when_its_cause_is() -> No
     assert not is_expected_error(CommandProcessingException("x", cause=ConnectionResetError(INTERNAL)))
 
 
-async def test_the_request_log_does_not_repeat_a_value_a_command_rejected(capsys: pytest.CaptureFixture[str]) -> None:
+async def test_the_request_log_does_not_repeat_a_value_a_command_rejected(request_log: list[dict[str, Any]]) -> None:
     class Row(BaseModel):
         balance: int
 
     with pytest.raises(ValidationError) as invalid:
         Row.model_validate({"balance": "s3cr3t-value"})
     await _answer(CommandProcessingException, invalid.value)
-    captured = capsys.readouterr()
-    logged = captured.out + captured.err
-    assert "http_request_failed" in logged and "balance" in logged
-    assert "s3cr3t-value" not in logged
+    (entry,) = [entry for entry in request_log if entry["event"] == "http_request_failed"]
+    assert "balance" in entry["error"]
+    assert "s3cr3t-value" not in str(entry)

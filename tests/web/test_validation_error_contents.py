@@ -140,11 +140,9 @@ def test_the_rejected_value_can_be_left_out() -> None:
 
 
 @pytest.mark.parametrize("path", ["/payments/checked", "/payments/bare", "/payments/ledger"])
-def test_the_request_log_names_the_field_and_not_its_value(path: str, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_request_log_names_the_field_and_not_its_value(path: str, request_log: list[dict[str, Any]]) -> None:
     with _application() as client:
         client.post(path, json={"account": SECRET})
-    captured = capsys.readouterr()
-    logged = [line for line in (captured.out + captured.err).splitlines() if "http_request_failed" in line]
-    assert len(logged) == 1
-    assert ("balance" if path.endswith("ledger") else "amount") in logged[0]
-    assert SECRET not in logged[0]
+    (entry,) = [entry for entry in request_log if entry["event"] == "http_request_failed"]
+    assert ("balance" if path.endswith("ledger") else "amount") in entry["error"]
+    assert SECRET not in str(entry)
