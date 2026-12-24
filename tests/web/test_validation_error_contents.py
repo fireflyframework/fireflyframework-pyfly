@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""What the answer to a validation error and the request log may contain."""
+"""Which converter answers a validation error, and what that answer and the log may contain."""
 
 from __future__ import annotations
 
@@ -20,12 +20,14 @@ from contextlib import contextmanager
 from typing import Any
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from starlette.testclient import TestClient
 
-from pyfly.container import rest_controller
+from pyfly.container import component, rest_controller
+from pyfly.container.ordering import HIGHEST_PRECEDENCE, order
 from pyfly.context import ApplicationContext
 from pyfly.core import Config
+from pyfly.kernel.exceptions import PyFlyException, ValidationException
 from pyfly.web import Body, Valid, post_mapping, request_mapping
 from pyfly.web.adapters.starlette import create_app
 
@@ -59,6 +61,25 @@ class Payments:
         return {"balance": LedgerRow.model_validate({"balance": SECRET}).balance}
 
 
+class _Translated:
+    """Answers validation errors in the application's own words."""
+
+    def can_handle(self, exc: Exception) -> bool:
+        return isinstance(exc, ValidationError)
+
+    def convert(self, exc: Exception) -> PyFlyException:
+        return ValidationException("Revise los datos", code="DATOS_NO_VALIDOS")
+
+
+@component
+@order(HIGHEST_PRECEDENCE)
+class FirstTranslated(_Translated): ...
+
+
+@component
+class LastTranslated(_Translated): ...
+
+
 @contextmanager
 def _application(*beans: type, **web: Any) -> Iterator[TestClient]:
     context = ApplicationContext(Config({"pyfly": {"web": web}}))
@@ -80,6 +101,21 @@ def _application(*beans: type, **web: Any) -> Iterator[TestClient]:
 
 
 INVALID = {"account": SECRET, "amount": -5}
+
+
+@pytest.mark.parametrize("path", ["/payments/checked", "/payments/bare"])
+def test_a_converter_of_the_application_ordered_first_replaces_the_default(path: str) -> None:
+    with _application(FirstTranslated) as client:
+        response = client.post(path, json=INVALID)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "DATOS_NO_VALIDOS"
+    assert response.json()["error"]["message"] == "Revise los datos"
+
+
+@pytest.mark.parametrize("path", ["/payments/checked", "/payments/bare"])
+def test_a_converter_with_no_order_stays_behind_the_default_ones(path: str) -> None:
+    with _application(LastTranslated) as client:
+        assert client.post(path, json=INVALID).json()["error"]["code"] == "VALIDATION_ERROR"
 
 
 def test_the_error_of_a_value_the_server_read_does_not_show_it() -> None:

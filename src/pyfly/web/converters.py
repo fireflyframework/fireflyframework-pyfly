@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ValidationError
 
+from pyfly.container.ordering import get_order
 from pyfly.kernel.exceptions import (
     InvalidRequestException,
     OperationTimeoutException,
@@ -273,14 +274,20 @@ def build_exception_converter_service(
     :class:`ExceptionConverter` beans discovered in the application context, so
     arbitrary library exceptions are translated to the correct HTTP status
     before the global handler responds (audit #202).
+
+    The first converter that can handle an exception answers it. A bean with a
+    negative ``@order`` comes before the built-in converters, and so replaces the
+    one for an exception they handle too; the others come after them.
     """
-    converters = default_exception_converters()
+    beans: list[ExceptionConverter] = []
     if context is not None:
         for reg in context.container._registrations.values():
             inst = reg.instance
             if inst is not None and isinstance(inst, ExceptionConverter) and not isinstance(inst, type):
-                converters.append(inst)
-    return ExceptionConverterService(converters)
+                beans.append(inst)
+    beans.sort(key=lambda bean: get_order(type(bean)))
+    first = [bean for bean in beans if get_order(type(bean)) < 0]
+    return ExceptionConverterService([*first, *default_exception_converters(), *beans[len(first) :]])
 
 
 # ---------------------------------------------------------------------------

@@ -733,8 +733,27 @@ is not installed. No optional dependency is required for the other three convert
 (`pydantic`, `json`, and stdlib `TimeoutError`).
 
 All seven built-in converters are auto-discovered and registered via
-`default_exception_converters()`. User-registered `ExceptionConverter` beans are
-appended to the chain after the built-ins. If no converter matches, the handler
+`default_exception_converters()`. The first converter that can handle an exception answers it. Your own
+`ExceptionConverter` beans come after the built-ins, unless they have a negative `@order`: then they come first, and
+replace the built-in answer to an exception both can handle. That includes the answer to a `Valid[Body[T]]` that is
+not valid:
+
+```python
+from pydantic import ValidationError
+from pyfly.container import component
+from pyfly.container.ordering import HIGHEST_PRECEDENCE, order
+
+@component
+@order(HIGHEST_PRECEDENCE)
+class TranslatedValidation:
+    def can_handle(self, exc: Exception) -> bool:
+        return isinstance(exc, ValidationError)
+
+    def convert(self, exc: Exception) -> PyFlyException:
+        return ValidationException(self.messages.for_errors(exc), code="VALIDATION_ERROR")
+```
+
+If no converter matches, the handler
 returns a generic `500` response without leaking internal details.
 
 ---

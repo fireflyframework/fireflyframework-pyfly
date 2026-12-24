@@ -205,10 +205,23 @@ class ParameterResolver:
             try:
                 return reader.read(body_bytes, param.inner_type)
             except PydanticValidationError as exc:
-                from pyfly.web.converters import validation_exception
-
-                raise validation_exception(exc, include_input=True) from exc
+                raise self._rejected_body(request, exc) from exc
         return reader.read(body_bytes, param.inner_type)
+
+    @staticmethod
+    def _rejected_body(request: Request, error: Any) -> Exception:
+        """The answer to a body that is not valid: the application's own converter's, when one comes before the
+        built-in converter, or the documented 422, which shows the caller the values it sent."""
+        from pyfly.web.converters import ExceptionConverterService, PydanticExceptionConverter, validation_exception
+
+        try:
+            service = getattr(request.app.state, "pyfly_exception_converter_service", None)
+        except (KeyError, AttributeError):
+            service = None
+        converter = service.converter_for(error) if isinstance(service, ExceptionConverterService) else None
+        if converter is None or isinstance(converter, PydanticExceptionConverter):
+            return validation_exception(error, include_input=True)
+        return converter.convert(error)
 
     def _resolve_header(self, request: Request, param: ResolvedParam) -> Any:
         header_name = param.name.replace("_", "-")
