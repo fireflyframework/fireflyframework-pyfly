@@ -447,9 +447,8 @@ profile put in its place.
 
 ## Cost
 
-The default resolver chain uses provider-reported cost first, then the framework's
-explicit price table, then the `genai-prices` catalogue. The framework table takes
-precedence for the model IDs it contains. Catalogue coverage and rates can change;
+The default resolver chain uses provider-reported cost first, then the rows a host added to
+`FRAMEWORK_PRICE_TABLE`, then the `genai-prices` catalogue. Catalogue coverage and rates can change;
 an unknown cost must not be interpreted as a free request. See the
 [cost-resolution guide](observability.md) for custom resolvers and strict-cost behavior.
 
