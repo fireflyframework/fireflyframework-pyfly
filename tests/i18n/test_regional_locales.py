@@ -16,9 +16,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+from starlette.requests import Request
 
 from pyfly.context import ApplicationContext
 from pyfly.core import Config
@@ -30,7 +30,7 @@ SUPPORTED = ["es-ES", "ca-ES", "ca-ES-valencia", "en"]
 
 
 def _resolve(resolver: AcceptHeaderLocaleResolver, header: str) -> str:
-    return resolver.resolve_locale(SimpleNamespace(headers={"accept-language": header}))
+    return resolver.resolve_locale(Request({"type": "http", "headers": [(b"accept-language", header.encode())]}))
 
 
 @pytest.mark.parametrize(

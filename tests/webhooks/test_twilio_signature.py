@@ -19,6 +19,13 @@ import base64
 import hashlib
 import hmac
 
+import pytest
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
 from pyfly.webhooks import TwilioSignatureValidator
 
 TOKEN = "12345"
@@ -58,3 +65,21 @@ def test_a_body_whose_digest_the_url_does_not_carry_is_rejected() -> None:
 def test_the_body_digest_is_read_whatever_its_case() -> None:
     url = f"https://example.test/hook?bodySHA256={hashlib.sha256(BODY).hexdigest().upper()}"
     assert TwilioSignatureValidator(TOKEN).is_valid(url=url, params={}, signature=_sign(url), body=BODY)
+
+
+@pytest.mark.parametrize(("sent", "status"), [(BODY, 200), (BODY + b" ", 403)])
+def test_a_json_callback_is_checked_as_the_server_receives_it(sent: bytes, status: int) -> None:
+    """The guide's own code, over HTTP: the address with its query string and the untouched body."""
+
+    async def callback(request: Request) -> Response:
+        valid = TwilioSignatureValidator(auth_token=TOKEN).is_valid(
+            url=str(request.url),
+            params={},
+            signature=request.headers["X-Twilio-Signature"],
+            body=await request.body(),
+        )
+        return Response(status_code=200 if valid else 403)
+
+    url = f"https://example.test/hook?bodySHA256={hashlib.sha256(BODY).hexdigest()}&attempt=1"
+    client = TestClient(Starlette(routes=[Route("/hook", callback, methods=["POST"])]), base_url="https://example.test")
+    assert client.post(url, content=sent, headers={"X-Twilio-Signature": _sign(url)}).status_code == status
