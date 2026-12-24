@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -110,6 +111,47 @@ async def test_a_template_is_rendered_by_the_engine_the_configuration_names() ->
     finally:
         await context.stop()
     assert provider.sent[-1].body_html == "<p>Hello, Ana</p>"
+
+
+async def test_a_template_the_engine_does_not_know_is_the_providers(caplog: pytest.LogCaptureFixture) -> None:
+    """The configured engine starts empty, and an application may send the ids of its provider's own templates."""
+    context = await _started(template={"engine": "jinja2"})
+    try:
+        with caplog.at_level(logging.WARNING):
+            for name in ("Ana", "Ben"):
+                message = EmailMessage(
+                    to=["ana@example.test"], subject="s", template_id="d-123", template_data={"name": name}
+                )
+                result = await context.get_bean(DefaultEmailService).send(message)
+                assert result.status is EmailStatus.SENT
+        sent = context.get_bean(DummyEmailProvider).sent
+    finally:
+        await context.stop()
+    assert [(message.template_id, message.template_data) for message in sent] == [
+        ("d-123", {"name": "Ana"}),
+        ("d-123", {"name": "Ben"}),
+    ]
+    (warning,) = [line for line in caplog.messages if "d-123" in line]
+    assert "register" in warning and "Ana" not in warning
+
+
+async def test_a_known_template_that_cannot_be_rendered_is_not_the_providers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A KeyError while it renders says that a value is missing, not that the template is unknown."""
+    context = await _started(template={"engine": "jinja2"})
+    try:
+        context.get_bean(Jinja2TemplateEngine).register("price", "{{ price_of('tea') }}")
+        message = EmailMessage(
+            to=["ana@example.test"], subject="s", template_id="price", template_data={"price_of": {}.__getitem__}
+        )
+        with caplog.at_level(logging.ERROR):
+            result = await context.get_bean(DefaultEmailService).send(message)
+        sent = context.get_bean(DummyEmailProvider).sent
+    finally:
+        await context.stop()
+    assert (result.status, result.error, sent) == (EmailStatus.FAILED, "EMAIL_PREPARATION_FAILED", [])
+    assert message.id in caplog.text and "ana@example.test" not in caplog.text
 
 
 @component

@@ -62,7 +62,7 @@ system, not both.
 
 **Precedence**
 
-1. **Engine injected + `message.template_id` set** — `engine.render(template_id, data)` is called and the result is written to `message.body_html`.  `template_id` and `template_data` are then cleared so provider-native template routing is **not** triggered.
+1. **Engine injected + `message.template_id` set** — `engine.render(template_id, data)` is called and the result is written to `message.body_html`.  `template_id` and `template_data` are then cleared so provider-native template routing is **not** triggered.  An id the engine does not know is taken for one of the provider's own templates: it is forwarded unchanged, and the warning `email_template_unknown` names it once.
 2. **No engine** (default) — `message.template_id` / `message.template_data` are forwarded to the provider unchanged, enabling provider-native template routing (e.g. SendGrid Dynamic Templates).
 
 ### Classes
@@ -73,8 +73,9 @@ system, not both.
 async def render(self, template_id: str, data: dict[str, object]) -> str: ...
 ```
 
-Raises `KeyError` for an unknown `template_id`.  Implementations must be
-thread-safe when used from an async context.
+Raises `KeyError` for an unknown `template_id`, and for nothing else: the service then asks the provider for that
+template.  A template that is known and cannot be rendered raises another error, and the message is `FAILED`.
+Implementations must be thread-safe when used from an async context.
 
 **`Jinja2TemplateEngine(templates: dict[str, str])`**
 
@@ -184,8 +185,8 @@ bean of your own replaces the template engine in the same way. Any other name in
 
 **Upgrading to 26.12.01.** The auto-configured services never received the preference service, the template engine or
 the metrics: messages went to people who had opted out, a `template_id` went to the provider, and nothing was counted.
-They receive them now. With `template.engine: jinja2`, a message whose `template_id` is not registered raises
-`KeyError`: register the template, or remove the key if the ids are the provider's.
+They receive them now. With `template.engine: jinja2`, the templates you `register()` are rendered here. The ids of the
+provider's own templates still reach it, with a warning for each: remove the key if you have no others.
 
 ## Metrics
 

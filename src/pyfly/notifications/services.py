@@ -14,7 +14,8 @@ Precedence when ``template_engine`` is injected:
 1. **Engine present + ``message.template_id`` set** — ``engine.render(id, data)``
    is called and the result is written to ``message.body_html``.  The provider
    receives an ordinary ``body_html`` message; ``template_id`` / ``template_data``
-   are cleared so provider-native template routing is NOT triggered.
+   are cleared so provider-native template routing is NOT triggered.  An id the
+   engine does not know is the provider's own and is forwarded, with a warning.
 2. **No engine** (default) — ``message.template_id`` / ``template_data`` are
    forwarded untouched, enabling provider-native template routing (e.g. SendGrid
    Dynamic Templates).
@@ -43,6 +44,7 @@ Counters are created once in ``__init__`` to avoid repeated registry lookups.
 from __future__ import annotations
 
 import contextlib
+import logging
 from typing import Any, cast
 
 from pyfly.notifications.models import (
@@ -58,6 +60,8 @@ from pyfly.notifications.ports import (
     PushProvider,
     SmsProvider,
 )
+
+_logger = logging.getLogger(__name__)
 
 
 async def _send_safely(provider: Any, message: Any) -> NotificationResult:
@@ -147,11 +151,14 @@ class DefaultEmailService:
         self._preference_service = preference_service
 
         self._outcomes = _Outcomes("email", metrics)
+        self._told_templates: set[str] = set()
 
     async def send(self, message: EmailMessage) -> NotificationResult:
         try:
             result = await self._prepare(message)
-        except Exception:
+        except Exception as error:  # noqa: BLE001 — reported in the result
+            # The type alone: the text of the error may hold what the message says.
+            _logger.error("email_not_prepared: message %s was not sent: %s", message.id, type(error).__name__)
             result = NotificationResult(
                 message.id,
                 getattr(self._provider, "name", "unknown"),
@@ -184,13 +191,27 @@ class DefaultEmailService:
         # 2. Local template rendering (takes priority over provider-native)
         # ------------------------------------------------------------------
         if self._template_engine is not None and message.template_id:
-            rendered: str = await self._template_engine.render(message.template_id, message.template_data)
+            try:
+                rendered: str = await self._template_engine.render(message.template_id, message.template_data)
+            except KeyError:  # the engine does not know it, so it is the provider's own
+                self._tell_unknown_template(message.template_id)
+                return None
             message.body_html = rendered
             # Clear provider-native routing to avoid double-processing.
             message.template_id = None
             message.template_data = {}
 
         return None
+
+    def _tell_unknown_template(self, template_id: str) -> None:
+        """Say once for each template that the provider is asked for it: it may be mistyped, or not registered."""
+        if template_id not in self._told_templates:
+            self._told_templates.add(template_id)
+            _logger.warning(
+                "email_template_unknown: the template engine has no template %r, so the provider gets its id. "
+                "If it is yours, register it with the engine",
+                template_id,
+            )
 
 
 class DefaultSmsService:

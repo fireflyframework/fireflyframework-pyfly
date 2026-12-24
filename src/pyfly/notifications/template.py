@@ -103,6 +103,8 @@ class Jinja2TemplateEngine:
         except SecurityError as exc:
             msg = f"Template {template_id!r} uses something that is not allowed in a notification: {exc}"
             raise ValueError(msg) from exc
+        except KeyError as exc:  # raised by one of its values; to the caller a KeyError is an unknown template
+            raise ValueError(f"Template {template_id!r} could not be rendered") from exc
 
 
 class NoOpTemplateEngine:
